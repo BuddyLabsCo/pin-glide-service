@@ -1,6 +1,6 @@
 # Casdoor OSS integration prerequisites
 
-Research for [#113](https://github.com/BuddyLabsCo/pin-glide-service/issues/113), part of the [provider-independent identity map #112](https://github.com/BuddyLabsCo/pin-glide-service/issues/112). Evidence collected 2026-12-06.
+Research for [Validate Casdoor OSS integration prerequisites](https://github.com/BuddyLabsCo/pin-glide-service/issues/113), part of the [Provider-independent identity and receiver-oriented service contracts map](https://github.com/BuddyLabsCo/pin-glide-service/issues/112). Evidence collected 2026-12-06.
 
 **Conclusion:** Retain Casdoor OSS as the identity broker. A local test completed browser login, secretless authorization-code exchange with PKCE, and signed ID-token validation on PostgreSQL 18. QQ has a documented integration path but requires independent Tencent approval and live acceptance before release. No paid Casdoor feature was required for the tested flow.
 
