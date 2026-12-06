@@ -1,11 +1,11 @@
 # Pin Glide
 
-Pin Glide connects an Account's Android Senders and Windows Receivers to deliver verification messages.
+Pin Glide connects an Account's Senders and Receivers for authorized message delivery.
 
 ## Language
 
 **Account**:
-A user identity verified by one configured WeChat or QQ application, to which Sender and Receiver devices belong. An Account may have multiple Senders and Receivers.
+Pin Glide's representation of a verified Casdoor user identity. An Account owns its Sender and Receiver registrations.
 _Avoid_: Sending account, receiving account
 
 **Synthetic Smoke Identity**:
@@ -13,11 +13,11 @@ An Account, registration or credential inserted directly into the selected devel
 _Avoid_: Real-provider account, verified login
 
 **Sender**:
-An Android app installation registered to an Account that originates verification messages and manages its own Receiver associations.
+An app installation registered to an Account that originates Messages and manages its own Receiver associations.
 _Avoid_: Phone, uploader
 
 **Receiver**:
-A Windows app installation registered to an Account that receives verification messages from associated Senders in that Account. A Receiver may have independent Pairings with multiple Senders.
+An app installation registered to an Account that receives Messages through authorized Pairings. A Receiver may have independent Pairings with multiple Senders.
 _Avoid_: Desktop, target
 
 **Receiver Presence**:
@@ -29,12 +29,12 @@ The monotonic number of a Receiver's current Receiver credential. A newer genera
 _Avoid_: Version, attempt
 
 **Device Registration**:
-The service identity of one app installation within an Account. Reinstalling the app creates a new Device Registration.
+The service identity of one app installation within an Account, not a physical device. Reinstalling the app creates a new Device Registration.
 _Avoid_: Hardware identity, hardware fingerprint
 
 **User Session**:
 An Account owner's authenticated management context on one Sender.
-_Avoid_: WeChat session, QQ session, upload authorization
+_Avoid_: Casdoor browser session, upload authorization
 
 **Refresh Operation**:
 One ordered renewal of a Sender's credential bundle, identified by the client's
