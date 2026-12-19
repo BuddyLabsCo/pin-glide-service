@@ -141,6 +141,7 @@ func TestWebhookRejectsAmbiguousIdentityAndAcceptsCorrection(t *testing.T) {
 	}{
 		{`"id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","id":"` + fakecasdoor.Subject + `","owner":"buddylabs"`, http.StatusUnprocessableEntity},
 		{`"id":"` + fakecasdoor.Subject + `","owner":"other","OWNER":"buddylabs"`, http.StatusUnauthorized},
+		{`"id":"` + fakecasdoor.Subject + `","id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","owner":"other"`, http.StatusUnauthorized},
 	} {
 		event["object"] = "{" + test.fields + "}"
 		postWebhook(t, service, event, fakecasdoor.HookSecret, test.status)
