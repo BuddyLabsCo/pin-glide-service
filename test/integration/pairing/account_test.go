@@ -140,6 +140,30 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 		t.Fatalf("inactive Account's outstanding issuance grant returned %d", status)
 	}
 
+	if owner.Refresh.Token == "" {
+		t.Fatal("Sender login did not issue F")
+	}
+	refresh, err := json.Marshal(httpidentity.RefreshRequest{
+		RefreshToken: owner.Refresh.Token, OperationID: "disabled-account-renewal",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshStatus, refreshBody := e.post(t, "/v1/auth/refresh", string(refresh), "")
+	if refreshStatus != http.StatusUnauthorized {
+		t.Fatalf("refresh with disabled Account's original F returned %d, want 401", refreshStatus)
+	}
+	if code := decodeProblem(t, refreshBody).Code; code != "credential_revoked" {
+		t.Fatalf("refresh with disabled Account's original F returned %q, want credential_revoked", code)
+	}
+	var result bundle
+	if err := json.Unmarshal(refreshBody, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Refresh.Token != "" || result.UserSession.Token != "" || result.Uploader.Token != "" {
+		t.Fatal("refresh refusal contained a new credential bundle")
+	}
+
 	e.casdoor.StatusFault.Store("")
 	activeProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &owner.SenderID)
 	status, response := e.post(t, harness.LoginPath, activeProof, "")

@@ -313,159 +313,6 @@ components:
         - messageId
         - deliveries
       type: object
-    ModelConfiguration:
-      additionalProperties: false
-      properties:
-        baseUrl:
-          description: Workspace-specific OpenAI-compatible base URL the client appends /chat/completions to
-          type: string
-        inference:
-          $ref: "#/components/schemas/ModelInference"
-          description: Inference settings the client sends to the provider unchanged
-        provider:
-          description: The only model provider the adopted profile permits
-          enum:
-            - bailian
-          type: string
-        region:
-          description: The adopted provider region; the service never switches it implicitly
-          enum:
-            - cn-beijing
-          type: string
-      required:
-        - provider
-        - region
-        - baseUrl
-        - inference
-      type: object
-    ModelCredential:
-      additionalProperties: false
-      properties:
-        configuration:
-          $ref: "#/components/schemas/ModelConfiguration"
-          description: The one configuration snapshot this credential belongs to
-        credential:
-          $ref: "#/components/schemas/ModelProviderKey"
-          description: Temporary provider credential the client calls Bailian with directly
-      required:
-        - credential
-        - configuration
-      type: object
-    ModelInference:
-      additionalProperties: false
-      properties:
-        enable_thinking:
-          description: "Always false: thinking is disabled explicitly rather than by a prompt instruction"
-          type: boolean
-        model:
-          description: Model ID to request; the parent key is restricted to it
-          type: string
-        response_format:
-          $ref: "#/components/schemas/ModelResponseFormat"
-          description: Strict JSON Schema the provider must satisfy
-      required:
-        - model
-        - enable_thinking
-        - response_format
-      type: object
-    ModelOTPField:
-      additionalProperties: false
-      properties:
-        type:
-          description: Nullable string; null means no OTP was found
-          items:
-            enum:
-              - string
-              - "null"
-            type: string
-          type:
-            - array
-            - "null"
-      required:
-        - type
-      type: object
-    ModelOTPProperties:
-      additionalProperties: false
-      properties:
-        otp:
-          $ref: "#/components/schemas/ModelOTPField"
-          description: The extracted OTP, or null when the message holds none
-      required:
-        - otp
-      type: object
-    ModelOTPSchema:
-      additionalProperties: false
-      properties:
-        additionalProperties:
-          description: Whether properties outside this schema are allowed
-          type: boolean
-        properties:
-          $ref: "#/components/schemas/ModelOTPProperties"
-          description: The only property the result may carry
-        required:
-          description: Properties the result must carry
-          items:
-            type: string
-          type:
-            - array
-            - "null"
-        type:
-          description: The result is one JSON object
-          enum:
-            - object
-          type: string
-      required:
-        - type
-        - properties
-        - required
-        - additionalProperties
-      type: object
-    ModelProviderKey:
-      additionalProperties: false
-      properties:
-        apiKey:
-          description: Raw temporary Bailian API key; send it only to the provider, never to this service
-          type: string
-        expiresAt:
-          description: When the provider itself expires this key, in RFC 3339 UTC
-          format: date-time
-          type: string
-      required:
-        - apiKey
-        - expiresAt
-      type: object
-    ModelResponseFormat:
-      additionalProperties: false
-      properties:
-        json_schema:
-          $ref: "#/components/schemas/ModelResponseSchema"
-          description: The named schema and its enforcement
-        type:
-          description: Structured-output mode
-          enum:
-            - json_schema
-          type: string
-      required:
-        - type
-        - json_schema
-      type: object
-    ModelResponseSchema:
-      additionalProperties: false
-      properties:
-        name:
-          description: Schema name reported by the provider
-          type: string
-        schema:
-          $ref: "#/components/schemas/ModelOTPSchema"
-          description: The extraction schema itself
-        strict:
-          description: Whether the provider must satisfy the schema exactly
-          type: boolean
-      required:
-        - name
-        - strict
-        - schema
-      type: object
     PairingAlias:
       additionalProperties: false
       properties:
@@ -1212,12 +1059,6 @@ paths:
       description: Model-key issuance is reserved for paired Receiver authorization. This release declines all requests before contacting Bailian. Sender management, upload and refresh credentials carry no model authority. An absent credential returns 401 credential_missing; a credential without model authority returns 401 credential_invalid. An expired management credential returns 401 credential_expired and a permanently closed Sender registration returns 409 device_registration_revoked.
       operationId: PostModelCredentials
       responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ModelCredential"
-          description: OK
         "401":
           content:
             application/problem+json:
@@ -1236,12 +1077,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Internal Server Error
-        "502":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Gateway
         "503":
           content:
             application/problem+json:

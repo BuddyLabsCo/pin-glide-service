@@ -3,148 +3,82 @@
 package model_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 )
 
-// A configuration change that lands while one issuance is in flight does not
-// mix snapshots: both the provider call and the response carry the snapshot
-// read before the change.
 func TestModelCredentialsKeepOneSnapshotAcrossAConcurrentConfigurationChange(t *testing.T) {
-	environment := startIssuance(t, nil)
-	environment.configure(t, "llm-first", "qwen3.7-flash")
-	environment.mint.Answer(model.Credential{
-		APIKey:    "st-first",
-		ExpiresAt: time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second),
+	e := startIssuance(t)
+	e.configure(t, "llm-first", "qwen3.7-flash")
+	e.mint.Answer(model.Credential{
+		APIKey: "st-first", ExpiresAt: time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second),
 	})
 
-	arrived := environment.mint.Hold()
+	arrived := e.mint.Hold()
 	type outcome struct {
-		status  int
-		payload []byte
+		issued model.Issued
+		err    error
 	}
-	issued := make(chan outcome, 1)
+	result := make(chan outcome, 1)
 	go func() {
-		response, payload, err := environment.credentials(issuanceCredential)
-		if err != nil {
-			issued <- outcome{status: -1, payload: []byte(err.Error())}
-			return
-		}
-		issued <- outcome{status: response.StatusCode, payload: payload}
+		issued, err := e.issuance.Credentials(t.Context(), issuanceCredential)
+		result <- outcome{issued, err}
 	}()
-
+	t.Cleanup(e.mint.Release)
 	select {
 	case <-arrived:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the provider was not called in time")
 	}
-	// The operator replaces the configuration while the issuance is in flight.
-	environment.configure(t, "llm-second", "qwen3.7-flash-second")
-	environment.mint.Release()
+	e.configure(t, "llm-second", "qwen3.7-flash-second")
+	e.mint.Release()
 
-	response := <-issued
-	if response.status != http.StatusOK {
-		t.Fatalf("model credentials status = %d, want %d: %s", response.status, http.StatusOK, response.payload)
+	response := <-result
+	if response.err != nil {
+		t.Fatal(response.err)
 	}
-	decoded := modelCredential{}
-	if err := json.Unmarshal(response.payload, &decoded); err != nil {
-		t.Fatalf("decode model credential: %v: %s", err, response.payload)
+	if response.issued.Configuration != (model.Configuration{WorkspaceID: "llm-first", Model: "qwen3.7-flash"}) {
+		t.Errorf("issuance mixed configuration snapshots: %+v", response.issued.Configuration)
 	}
-	if want := "https://llm-first.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"; decoded.Configuration.BaseURL != want {
-		t.Errorf("base URL = %q, want the snapshot read before the change %q", decoded.Configuration.BaseURL, want)
-	}
-	if decoded.Configuration.Inference.Model != "qwen3.7-flash" {
-		t.Errorf("model = %q, want the snapshot read before the change", decoded.Configuration.Inference.Model)
-	}
-	if requests := environment.mint.Requests(); len(requests) != 1 || requests[0].WorkspaceID != "llm-first" {
-		t.Errorf("provider requests = %+v, want the snapshot's own workspace", requests)
+	if requests := e.mint.Requests(); len(requests) != 1 || requests[0].WorkspaceID != "llm-first" {
+		t.Error("provider did not receive the original workspace")
 	}
 }
 
-// An absent or disabled configuration reports the configuration outcome
-// instead of calling the provider or reporting a provider failure.
 func TestModelCredentialsReportAnUnavailableConfiguration(t *testing.T) {
-	environment := startIssuance(t, nil)
-	environment.mint.Answer(model.Credential{
-		APIKey:    "st-unused",
-		ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second),
-	})
-
-	environment.fails(t, issuanceCredential, http.StatusServiceUnavailable, "model_configuration_unavailable")
-
-	environment.configure(t, "llm-workspace", "qwen3.7-flash")
-	environment.disable(t)
-	environment.fails(t, issuanceCredential, http.StatusServiceUnavailable, "model_configuration_unavailable")
-
-	if requests := environment.mint.Requests(); len(requests) != 0 {
-		t.Errorf("the provider was called %d times without an enabled configuration", len(requests))
+	e := startIssuance(t)
+	if _, err := e.issuance.Credentials(t.Context(), issuanceCredential); !errors.Is(err, model.ErrConfigurationUnavailable) {
+		t.Fatalf("absent configuration returned %v", err)
+	}
+	e.configure(t, "llm-workspace", "qwen3.7-flash")
+	e.disable(t)
+	if _, err := e.issuance.Credentials(t.Context(), issuanceCredential); !errors.Is(err, model.ErrConfigurationUnavailable) {
+		t.Fatalf("disabled configuration returned %v", err)
+	}
+	if requests := e.mint.Requests(); len(requests) != 0 {
+		t.Errorf("provider received %d calls without enabled configuration", len(requests))
 	}
 }
 
-// A provider that fails, times out or answers unusably reports the provider
-// outcome instead of an internal error, and the failure detail stays public.
 func TestModelCredentialsReportProviderFailuresAsProviderErrors(t *testing.T) {
-	environment := startIssuance(t, nil)
-	environment.configure(t, "llm-workspace", "qwen3.7-flash")
-
-	for _, failure := range []struct {
-		name string
-		err  error
-	}{
-		{name: "provider failure", err: fmt.Errorf("%w: provider returned HTTP 500", model.ErrProvider)},
-		{name: "provider timeout", err: fmt.Errorf("%w: %w", model.ErrProvider, context.DeadlineExceeded)},
-		{name: "unusable provider answer", err: fmt.Errorf("%w: provider answer has no temporary key", model.ErrProvider)},
+	e := startIssuance(t)
+	e.configure(t, "llm-workspace", "qwen3.7-flash")
+	for _, failure := range []error{
+		fmt.Errorf("%w: provider returned HTTP 500", model.ErrProvider),
+		fmt.Errorf("%w: %w", model.ErrProvider, context.DeadlineExceeded),
+		fmt.Errorf("%w: provider answer has no temporary key", model.ErrProvider),
 	} {
-		t.Run(failure.name, func(t *testing.T) {
-			environment.mint.Fail(failure.err)
-
-			reported := environment.fails(t, issuanceCredential, http.StatusBadGateway, "model_provider_error")
-			if strings.Contains(reported.Detail, "HTTP 500") || strings.Contains(reported.Detail, "temporary key") {
-				t.Errorf("provider failure detail = %q, want the safe public detail", reported.Detail)
-			}
-		})
-	}
-}
-
-// The issued key reaches only its authorized caller. Neither service
-// diagnostics nor the database carry the temporary credential.
-func TestModelCredentialsKeepTheIssuedKeyOutOfDiagnostics(t *testing.T) {
-	var diagnostics bytes.Buffer
-	environment := startIssuance(t, observability.NewLogger(&diagnostics, "integration"))
-	environment.configure(t, "llm-workspace", "qwen3.7-flash")
-	environment.mint.Answer(model.Credential{
-		APIKey:    "st-diagnostics-key",
-		ExpiresAt: time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second),
-	})
-
-	response, payload, err := environment.credentials(issuanceCredential)
-	if err != nil {
-		t.Fatalf("model credentials: %v", err)
-	}
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("model credentials status = %d, want %d: %s", response.StatusCode, http.StatusOK, payload)
-	}
-
-	logs := diagnostics.String()
-	if logs == "" {
-		t.Fatal("the service wrote no diagnostics to inspect")
-	}
-	for name, secret := range map[string]string{
-		"issued provider key":      "st-diagnostics-key",
-		"authorization credential": issuanceCredential,
-	} {
-		if strings.Contains(logs, secret) {
-			t.Errorf("service diagnostics contain the %s", name)
+		e.mint.Fail(failure)
+		issued, err := e.issuance.Credentials(t.Context(), issuanceCredential)
+		if !errors.Is(err, model.ErrProvider) || issued != (model.Issued{}) {
+			t.Fatalf("provider failure returned partial issuance or the wrong error: %v", err)
 		}
 	}
 }

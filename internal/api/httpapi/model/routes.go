@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	domain "github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	"github.com/danielgtaylor/huma/v2"
@@ -15,7 +16,7 @@ import (
 func Register(api huma.API, service *domain.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "PostModelCredentials",
-		Tags:        []string{TagModel},
+		Tags:        []string{"model"},
 		Method:      http.MethodPost,
 		Path:        "/v1/model/credentials",
 		Summary:     "Check access to temporary model credentials",
@@ -23,21 +24,17 @@ func Register(api huma.API, service *domain.Service) {
 			"Sender management, upload and refresh credentials carry no model authority. " +
 			"An absent credential returns 401 credential_missing; a credential without model authority returns 401 credential_invalid. " +
 			"An expired management credential returns 401 credential_expired and a permanently closed Sender registration returns 409 device_registration_revoked.",
+		DefaultStatus: http.StatusUnauthorized,
 		Errors: []int{
 			http.StatusUnauthorized,
 			http.StatusConflict,
-			http.StatusBadGateway,
 			http.StatusServiceUnavailable,
 		},
 		Security: []map[string][]string{{"bearerAuth": {}}},
-	}, func(ctx context.Context, _ *struct{}) (*credentialOutput, error) {
-		issued, err := service.Credentials(ctx, observability.CredentialFrom(ctx))
-		if err != nil {
+	}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
+		if err := service.Authorize(ctx, observability.CredentialFrom(ctx)); err != nil {
 			return nil, err
 		}
-
-		output := &credentialOutput{}
-		output.Body = wireCredential(issued)
-		return output, nil
+		return nil, identity.ErrCredentialInvalid
 	})
 }

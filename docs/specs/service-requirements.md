@@ -271,7 +271,8 @@ Common response objects:
 - ReceiverAssociation: receiverId, pairingId, alias, presence (online/offline), stateChangedAt. alias is the current Sender's own string, initially empty if unset. Only active own associations appear in the list; pending reservations are represented by their Pairing Sessions.
 - PairingSessionView: sessionId, mode, receiverId, state, expiresAt, senderConfirmed, receiverConfirmed, senderId once claimed, and pairingId when a new/replacement Pairing has been allocated. It contains no raw credential, QR PSK, client private key or message key.
 - DeliveryView: receiverId, pairingId, status, createdAt, completedAt when terminal, and error for terminal failures. status may be processing only in a metadata query; synchronous upload 207 results remain terminal. Input index belongs to an upload response, not a Delivery's persistent identity.
-- ModelCredential: credential {apiKey, expiresAt} and configuration {provider, region, baseUrl, inference}. provider is bailian, region is cn-beijing, and inference contains the model, enable_thinking and response_format fields defined in section 8. Return one consistent configuration snapshot and the provider's actual expiry, converted to RFC 3339 UTC.
+
+The [historical v1 model credential fixture](../../test/fixtures/contract/http/historical/model_credentials_v1.json) records the former success payload.
 
 | Operation | Request | Success |
 | --- | --- | --- |

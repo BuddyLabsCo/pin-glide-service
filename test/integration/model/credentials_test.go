@@ -10,19 +10,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
@@ -40,27 +36,10 @@ const (
 	logoutPath = "/v1/auth/logout"
 	// fixturePath is the accepted model credential contract, relative to this
 	// package.
-	fixturePath = "../../fixtures/contract/http/model_credentials_v1.json"
+	fixturePath = "../../fixtures/contract/http/model_credential_refusal_v1.json"
 )
 
-// modelFixture is the accepted contract both this test and the published
-// description check.
 type modelFixture struct {
-	Success struct {
-		Required []string `json:"required"`
-	} `json:"success"`
-	Credential struct {
-		Required []string `json:"required"`
-	} `json:"credential"`
-	Configuration struct {
-		Required []string `json:"required"`
-	} `json:"configuration"`
-	Inference struct {
-		Required []string `json:"required"`
-	} `json:"inference"`
-	ResponseFormat struct {
-		Required []string `json:"required"`
-	} `json:"responseFormat"`
 	Errors map[string][]string `json:"errors"`
 }
 
@@ -87,40 +66,6 @@ type senderBundle struct {
 	} `json:"refresh"`
 }
 
-// extractionFormat is the strict structured-output request the Sender sends to
-// the configured model.
-type extractionFormat struct {
-	Type       string `json:"type"`
-	JSONSchema struct {
-		Name   string `json:"name"`
-		Strict bool   `json:"strict"`
-		Schema struct {
-			Type                 string         `json:"type"`
-			Properties           map[string]any `json:"properties"`
-			Required             []string       `json:"required"`
-			AdditionalProperties bool           `json:"additionalProperties"`
-		} `json:"schema"`
-	} `json:"json_schema"`
-}
-
-// modelCredential is the decoded success payload.
-type modelCredential struct {
-	Credential struct {
-		APIKey    string    `json:"apiKey"`
-		ExpiresAt time.Time `json:"expiresAt"`
-	} `json:"credential"`
-	Configuration struct {
-		Provider  string `json:"provider"`
-		Region    string `json:"region"`
-		BaseURL   string `json:"baseUrl"`
-		Inference struct {
-			Model          string           `json:"model"`
-			EnableThinking bool             `json:"enable_thinking"`
-			ResponseFormat extractionFormat `json:"response_format"`
-		} `json:"inference"`
-	} `json:"configuration"`
-}
-
 type environment struct {
 	casdoor  *fakecasdoor.Fake
 	service  *harness.Service
@@ -128,6 +73,7 @@ type environment struct {
 	provider *wechatfake.Fake
 	mint     *bailianfake.Fake
 	pool     *sql.DB
+	issuance *model.Service
 }
 
 func modelDatabase(t *testing.T) (*sql.DB, string) {
@@ -168,16 +114,11 @@ func (issuanceAuthorizer) Authenticate(_ context.Context, credential string) err
 	return nil
 }
 
-// startIssuance exercises the provider and wire contracts with explicit fixture authority.
-func startIssuance(t *testing.T, logger *slog.Logger) *environment {
+func startIssuance(t *testing.T) *environment {
 	t.Helper()
 	pool, _ := modelDatabase(t)
 	mint := bailianfake.New()
-	service := model.NewService(pool, mint, issuanceAuthorizer{})
-	handler, _ := httpapi.New(http.NewServeMux(), httpapi.Dependencies{Database: pool, Logger: logger, Model: service})
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	return &environment{baseURL: server.URL, mint: mint, pool: pool}
+	return &environment{pool: pool, mint: mint, issuance: model.NewService(pool, mint, issuanceAuthorizer{})}
 }
 
 // configure enables one model configuration the way an operator does, whether
@@ -351,127 +292,26 @@ func readFixture(t *testing.T) modelFixture {
 }
 
 // sortedKeys returns the sorted field names of one decoded JSON object.
-func sortedKeys(t *testing.T, object map[string]any) []string {
-	t.Helper()
-
-	fields := make([]string, 0, len(object))
-	for field := range object {
-		fields = append(fields, field)
-	}
-	sort.Strings(fields)
-	return fields
-}
-
-// equalFields compares two field lists that do not depend on order.
-func equalFields(fields, expected []string) bool {
-	want := append([]string(nil), expected...)
-	sort.Strings(want)
-	return slices.Equal(fields, want)
-}
-
-// assertPayloadFields requires one nested payload to carry exactly the accepted
-// fields of the compatibility fixture.
-func assertPayloadFields(t *testing.T, parent map[string]any, name string, accepted []string) map[string]any {
-	t.Helper()
-
-	nested, ok := parent[name].(map[string]any)
-	if !ok {
-		t.Fatalf("%s = %v, want a payload object", name, parent[name])
-	}
-	if fields := sortedKeys(t, nested); !equalFields(fields, accepted) {
-		t.Errorf("%s fields = %v, want %v", name, fields, accepted)
-	}
-	return nested
-}
-
-// assertStrictExtractionSchema requires the adopted extraction profile: one
-// strict JSON Schema with a single required nullable-string otp and no other
-// property, never the unconstrained JSON Object fallback.
-func assertStrictExtractionSchema(t *testing.T, format extractionFormat) {
-	t.Helper()
-
-	if format.Type != "json_schema" || format.JSONSchema.Name != "otp_extraction" || !format.JSONSchema.Strict {
-		t.Errorf("response format = %+v, want the named strict JSON Schema", format)
-	}
-	schema := format.JSONSchema.Schema
-	if schema.Type != "object" || schema.AdditionalProperties || !slices.Equal(schema.Required, []string{"otp"}) {
-		t.Errorf("extraction schema = %+v, want one required otp and no other property", schema)
-	}
-	if len(schema.Properties) != 1 {
-		t.Fatalf("extraction properties = %v, want exactly otp", schema.Properties)
-	}
-	otp, ok := schema.Properties["otp"].(map[string]any)
-	if !ok {
-		t.Fatalf("otp property = %v, want an object", schema.Properties["otp"])
-	}
-	types, _ := otp["type"].([]any)
-	if len(types) != 2 || types[0] != "string" || types[1] != "null" {
-		t.Errorf("otp type = %v, want the nullable string [string, null]", otp["type"])
-	}
-}
-
-// Authorized issuance returns one temporary provider key with the enabled
-// configuration snapshot it was issued for: the provider's actual expiry, the
-// workspace-specific base URL, the adopted inference profile and an
-// uncacheable body, while the raw key reaches no database row.
 func TestModelCredentialsReturnTheProviderKeyWithItsConfigurationSnapshot(t *testing.T) {
-	environment := startIssuance(t, nil)
-	environment.configure(t, "llm-workspace", "qwen3.7-flash")
+	e := startIssuance(t)
+	e.configure(t, "llm-workspace", "qwen3.7-flash")
+	expiry := time.Now().UTC().Add(20 * time.Minute).Truncate(time.Second)
+	e.mint.Answer(model.Credential{APIKey: "st-issued-key", ExpiresAt: expiry})
 
-	actualExpiry := time.Now().UTC().Add(20 * time.Minute).Truncate(time.Second)
-	environment.mint.Answer(model.Credential{APIKey: "st-issued-key", ExpiresAt: actualExpiry})
-
-	response, payload, err := environment.credentials(issuanceCredential)
+	issued, err := e.issuance.Credentials(t.Context(), issuanceCredential)
 	if err != nil {
-		t.Fatalf("model credentials: %v", err)
+		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("model credentials status = %d, want %d: %s", response.StatusCode, http.StatusOK, payload)
+	if issued.Credential.APIKey != "st-issued-key" || !issued.Credential.ExpiresAt.Equal(expiry) {
+		t.Fatal("issuance did not return the provider's key and actual expiry")
 	}
-	if cacheControl := response.Header.Get("Cache-Control"); cacheControl != "no-store" {
-		t.Errorf("model credentials Cache-Control = %q, want no-store", cacheControl)
+	if issued.Configuration != (model.Configuration{WorkspaceID: "llm-workspace", Model: "qwen3.7-flash"}) {
+		t.Errorf("unexpected configuration snapshot: %+v", issued.Configuration)
 	}
-
-	fixture := readFixture(t)
-	decoded := map[string]any{}
-	if err := json.Unmarshal(payload, &decoded); err != nil {
-		t.Fatalf("decode payload: %v: %s", err, payload)
+	if requests := e.mint.Requests(); len(requests) != 1 || requests[0].WorkspaceID != issued.Configuration.WorkspaceID {
+		t.Error("provider did not receive the enabled workspace")
 	}
-	if fields := sortedKeys(t, decoded); !equalFields(fields, fixture.Success.Required) {
-		t.Fatalf("model credential fields = %v, want %v", fields, fixture.Success.Required)
-	}
-	assertPayloadFields(t, decoded, "credential", fixture.Credential.Required)
-	configuration := assertPayloadFields(t, decoded, "configuration", fixture.Configuration.Required)
-	inference := assertPayloadFields(t, configuration, "inference", fixture.Inference.Required)
-	assertPayloadFields(t, inference, "response_format", fixture.ResponseFormat.Required)
-
-	issued := modelCredential{}
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode model credential: %v: %s", err, payload)
-	}
-	if issued.Credential.APIKey != "st-issued-key" {
-		t.Errorf("issued key = %q, want the provider's own key", issued.Credential.APIKey)
-	}
-	if !issued.Credential.ExpiresAt.Equal(actualExpiry) {
-		t.Errorf("issued expiry = %s, want the provider's actual expiry %s",
-			issued.Credential.ExpiresAt, actualExpiry)
-	}
-	if issued.Configuration.Provider != "bailian" || issued.Configuration.Region != "cn-beijing" {
-		t.Errorf("configuration = %+v, want the adopted provider and region", issued.Configuration)
-	}
-	if want := "https://llm-workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"; issued.Configuration.BaseURL != want {
-		t.Errorf("base URL = %q, want %q", issued.Configuration.BaseURL, want)
-	}
-	if issued.Configuration.Inference.Model != "qwen3.7-flash" || issued.Configuration.Inference.EnableThinking {
-		t.Errorf("inference = %+v, want the configured model with thinking disabled", issued.Configuration.Inference)
-	}
-	assertStrictExtractionSchema(t, issued.Configuration.Inference.ResponseFormat)
-
-	// The snapshot the response states is the one the provider was called with.
-	if requests := environment.mint.Requests(); len(requests) != 1 || requests[0].WorkspaceID != "llm-workspace" {
-		t.Errorf("provider requests = %+v, want one issuance for the configured workspace", requests)
-	}
-	if stored := environment.countStoredValues(t, "st-issued-key"); stored != 0 {
+	if stored := e.countStoredValues(t, issued.Credential.APIKey); stored != 0 {
 		t.Errorf("%d database rows contain the raw provider credential", stored)
 	}
 }

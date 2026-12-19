@@ -86,13 +86,9 @@ type Connection struct {
 	sessionID string
 	side      pairing.Side
 	logger    *slog.Logger
-	// recorder stores the safe outcome of this connection when the transport
-	// composes one that reports it.
-	recorder observability.Recorder
-
-	frames chan any
-	done   chan struct{}
-	once   sync.Once
+	frames    chan any
+	done      chan struct{}
+	once      sync.Once
 	// closeCode is the status this connection ended with, or 0 while it is
 	// still open. Only Conn.Close writes it, and it writes at most once.
 	closeCode atomic.Int32
@@ -134,19 +130,6 @@ func (c *Connection) Send(message any) {
 func (c *Connection) Serve(ctx context.Context, relay func(frame []byte) error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// The connection reports its own end once, with the standard meaning it
-	// closed under, after the writer has joined.
-	defer func() {
-		if c.recorder == nil {
-			return
-		}
-		code := int(c.closeCode.Load())
-		c.recorder.RecordWSS(observability.DiagnosticEvent{
-			RequestID: observability.RequestIDFrom(ctx),
-			Subject:   c.sessionID,
-			Code:      &code,
-		})
-	}()
 
 	writerDone := make(chan struct{})
 	go func() {

@@ -22,10 +22,15 @@ func NewService(pool *sql.DB, provider Provider, authenticator Authenticator) *S
 	return &Service{pool: pool, provider: provider, authenticator: authenticator}
 }
 
+// Authorize checks model authority without reading configuration or contacting the provider.
+func (s *Service) Authorize(ctx context.Context, credential string) error {
+	return s.authenticator.Authenticate(ctx, credential)
+}
+
 // Credentials issues a temporary provider credential from one enabled
 // configuration snapshot after the configured authorization check.
 func (s *Service) Credentials(ctx context.Context, credential string) (Issued, error) {
-	if err := s.authenticator.Authenticate(ctx, credential); err != nil {
+	if err := s.Authorize(ctx, credential); err != nil {
 		return Issued{}, err
 	}
 

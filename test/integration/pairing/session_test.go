@@ -301,6 +301,9 @@ type bundle struct {
 	Uploader struct {
 		Token string `json:"token"`
 	} `json:"uploader"`
+	Refresh struct {
+		Token string `json:"token"`
+	} `json:"refresh"`
 }
 
 // sessionView is the decoded PairingSessionView.
