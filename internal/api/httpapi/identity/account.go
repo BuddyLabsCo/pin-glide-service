@@ -27,9 +27,9 @@ func registerOwnAccount(api huma.API, service *domain.Service) {
 		Method:      http.MethodGet,
 		Path:        "/v1/self/account",
 		Summary:     "Read the authenticated device's own Account",
-		Description: "Accepts a Sender U credential or an active current-generation Receiver R credential in the Bearer Authorization header. M, F and restricted Pairing credentials are not accepted. " +
+		Description: "Accepts a Sender M credential or an active current-generation Receiver R credential in the Bearer Authorization header. U, F and restricted Pairing credentials are not accepted. " +
 			"Resolves the Account entirely from the validated credential; no caller-selected Account ID is accepted. Returns accountId and the shared cached nickname/avatarUrl, with null display fields for Accounts without a cached profile, including existing WeChat Accounts. " +
-			"Reads never call QQ, refresh or write profiles, consume Receiver issuance grants, or change connections or presence, regardless of cache age. A later successful QQ login updates the shared cache; profile-provider failures preserve known values. " +
+			"Reads never call QQ, refresh or write profiles, consume Receiver issuance grants, or change connections or presence, regardless of cache age. Only legacy Accounts can have stored display fields. " +
 			"Failures report 401 credential_missing, credential_invalid (including revoked or superseded R and wrong scopes), or credential_expired, 409 device_registration_revoked for a permanently revoked Sender, and 503 service_unavailable. Responses are never cacheable.",
 		Security: []map[string][]string{{"bearerAuth": {}}},
 		Errors:   []int{http.StatusUnauthorized, http.StatusConflict, http.StatusServiceUnavailable},

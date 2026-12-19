@@ -17,9 +17,7 @@ var httpInventory = []string{
 	"DELETE /v1/self/pairings/{id}",
 	"DELETE /v1/pairing-sessions/{id}",
 	"POST /v1/auth/logout",
-	"POST /v1/auth/qq",
 	"POST /v1/auth/refresh",
-	"POST /v1/auth/wechat",
 	"POST /v1/devices/{id}/revoke",
 	"POST /v1/messages",
 	"POST /v1/model/credentials",
@@ -27,6 +25,7 @@ var httpInventory = []string{
 	"POST /v1/pairing-sessions/{id}/authorize",
 	"POST /v1/pairing-sessions/{id}/complete",
 	"POST /v1/pairing-sessions/{id}/receiver-token",
+	"POST /v2/auth/login/complete",
 	"POST /v2/auth/login/init",
 }
 

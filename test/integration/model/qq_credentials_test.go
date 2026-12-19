@@ -4,7 +4,7 @@ package model_test
 
 import (
 	"encoding/json"
-	"fmt"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"net/http"
 	"testing"
 	"time"
@@ -14,23 +14,23 @@ import (
 )
 
 // qqSender logs in one installation through a QQ authorization code.
-func (e *environment) qqSender(t *testing.T, code, openID string) senderBundle {
+func (e *environment) qqSender(t *testing.T, _ string, openID string) senderBundle {
 	t.Helper()
-
-	e.qq.Accept(code, identity.Identity{AppID: "qq-app", OpenID: openID})
-	return e.login(t, "/v1/auth/qq", fmt.Sprintf(`{"deviceName":"Test Sender","qqCode":%q}`, code))
+	var issued senderBundle
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderQQ, AppID: "qq-app", OpenID: openID}, nil, &issued)
+	return issued
 }
 
 // A QQ uploader credential follows the same model-credential path as a WeChat
 // uploader credential.
-func TestQQUploaderReceivesModelCredential(t *testing.T) {
+func TestManagementCredentialReceivesModelCredential(t *testing.T) {
 	environment := start(t)
 	environment.configure(t, "llm-qq", "qwen3.7-flash")
 	sender := environment.qqSender(t, "code-model-qq", "openid-model-qq")
 
 	expiry := time.Now().UTC().Add(20 * time.Minute).Truncate(time.Second)
 	environment.mint.Answer(model.Credential{APIKey: "st-qq-key", ExpiresAt: expiry})
-	response, payload, err := environment.credentials(sender.Uploader.Token)
+	response, payload, err := environment.credentials(sender.UserSession.Token)
 	if err != nil {
 		t.Fatalf("model credentials: %v", err)
 	}

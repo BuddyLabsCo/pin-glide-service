@@ -278,7 +278,7 @@ process.stdout.write(JSON.stringify(statements));
   }
 });
 
-test('the model smoke journey uses normal upload authority and restores every fault', async () => {
+test('the model smoke journey uses normal management authority and restores every fault', async () => {
   const modelSender = { id: 'sender-model', label: 'model', accountID: 'account-a' };
   const plan = {
     runId: 'model-run',
@@ -341,16 +341,16 @@ test('the model smoke journey uses normal upload authority and restores every fa
     },
     async expectProblem(request, status, code) {
       assert.equal(request.path, '/v1/model/credentials');
-      if (request.token === 'model-user_session') {
+      if (request.token === 'model-uploader') {
         assert.equal(status, 401);
         assert.equal(code, 'credential_invalid');
       } else if (request.token === 'model-refresh') {
         assert.equal(status, 401);
         assert.equal(code, 'credential_invalid');
-      } else if (request.token === 'model-expired-uploader') {
+      } else if (request.token === 'model-expired-user_session') {
         assert.equal(status, 401);
         assert.equal(code, 'credential_expired');
-      } else if (request.token === 'model-revoked-uploader') {
+      } else if (request.token === 'model-revoked-user_session') {
         assert.equal(status, 401);
         assert.equal(code, 'credential_revoked');
       } else if (fault === 'disabled' || fault === 'missing') {
@@ -430,8 +430,8 @@ test('the model smoke journey uses normal upload authority and restores every fa
   });
 
   assert.equal(credentialRequests.length, 2);
-  assert.equal(credentialRequests[0].token, 'model-uploader');
-  assert.equal(credentialRequests[1].token, 'model-uploader');
+  assert.equal(credentialRequests[0].token, 'model-user_session');
+  assert.equal(credentialRequests[1].token, 'model-user_session');
   assert.deepEqual(credentialRequests.map(request => request.path), [
     '/v1/model/credentials',
     '/v1/model/credentials',

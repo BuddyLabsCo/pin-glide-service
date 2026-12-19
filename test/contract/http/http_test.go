@@ -180,7 +180,7 @@ type operationContract struct {
 	} `json:"credential"`
 }
 
-// loginFixture is the accepted v1 compatibility contract of the WeChat login
+// loginFixture is the accepted v2 contract of the Casdoor login
 // operation, whose failures report one code per status.
 type loginFixture struct {
 	operationContract
@@ -215,9 +215,9 @@ type deviceRevocationFixture struct {
 
 // The published description must keep describing exactly the accepted login
 // contract: the documented request fields, success payload, credential payload
-// and every failure status a released v1 client handles.
-func TestPublishedHTTPDescriptionKeepsTheWeChatLoginContract(t *testing.T) {
-	fixture := readFixture[loginFixture](t, "wechat_login_v1.json")
+// and every documented failure status.
+func TestPublishedHTTPDescriptionDefinesLoginCompletion(t *testing.T) {
+	fixture := readFixture[loginFixture](t, "login_complete_v2.json")
 	publishedErrors := assertOperationContract(t, published(t), fixture.operationContract)
 	assertFailureStatuses(t, publishedErrors, fixtureStatuses(fixture.Errors))
 }

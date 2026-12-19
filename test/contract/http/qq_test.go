@@ -6,14 +6,6 @@ import (
 	"testing"
 )
 
-// The published description must describe the QQ authorization-code login
-// through the same credential bundle and provider-neutral failure statuses.
-func TestPublishedHTTPDescriptionKeepsTheQQLoginContract(t *testing.T) {
-	fixture := readFixture[loginFixture](t, "qq_login_v1.json")
-	publishedErrors := assertOperationContract(t, published(t), fixture.operationContract)
-	assertFailureStatuses(t, publishedErrors, fixtureStatuses(fixture.Errors))
-}
-
 // Recovery accepts the legacy WeChat proof and the new QQ proof without making
 // either field mandatory for every Pairing Session mode.
 func TestPublishedHTTPDescriptionIncludesQQRecoveryProof(t *testing.T) {

@@ -1,0 +1,46 @@
+{
+  "operationId": "PostAuthLoginComplete",
+  "path": "/v2/auth/login/complete",
+  "method": "post",
+  "request": {
+    "schema": "LoginCompleteRequest",
+    "required": [
+      "contextId",
+      "deviceName",
+      "idToken"
+    ],
+    "properties": [
+      "contextId",
+      "deviceName",
+      "idToken",
+      "senderId"
+    ]
+  },
+  "success": {
+    "schema": "CredentialBundle",
+    "status": "200",
+    "required": [
+      "accountId",
+      "refresh",
+      "senderId",
+      "uploader",
+      "userSession"
+    ]
+  },
+  "credential": {
+    "schema": "IssuedCredential",
+    "required": [
+      "expiresAt",
+      "token"
+    ]
+  },
+  "errors": {
+    "400": "invalid_request",
+    "401": "credential_invalid",
+    "404": "resource_not_found",
+    "409": "device_registration_revoked",
+    "422": "validation_failed",
+    "500": "internal_error",
+    "503": "service_unavailable"
+  }
+}

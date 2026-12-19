@@ -185,6 +185,10 @@ channels:
       connection that can no longer carry it does not delay the closure. Other
       Receivers keep their registration, their credential, their Pairings and
       their connection, including a Receiver the same Account owns.
+
+      When login confirms Account inactivity, the service revokes all Receiver
+      credentials for the Account and closes its delivery connections with 1008
+      policy_violation. Device Registrations and established Pairings are preserved.
     messages:
       delivery:
         $ref: '#/components/messages/delivery'

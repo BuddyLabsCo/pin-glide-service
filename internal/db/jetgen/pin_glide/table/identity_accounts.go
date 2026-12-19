@@ -18,14 +18,17 @@ type identityAccountsTable struct {
 	postgres.Table
 
 	// Columns
-	ID        postgres.ColumnString     // Internal opaque Account identifier issued by the service.
-	Provider  postgres.ColumnString     // Identity provider namespace: wechat or qq.
-	AppID     postgres.ColumnString     // Configured provider application that verified this OpenID.
-	OpenID    postgres.ColumnString     // Provider-verified OpenID within its provider application namespace.
-	UnionID   postgres.ColumnString     // Optional provider UnionID, recorded only; it never merges Accounts.
-	Nickname  postgres.ColumnString     // Cached display nickname from successful QQ login; NULL if unavailable.
-	AvatarURL postgres.ColumnString     // Cached QQ avatar URL from successful login; NULL if unavailable.
-	CreatedAt postgres.ColumnTimestampz // When the Account was first created.
+	ID         postgres.ColumnString     // Internal opaque Account identifier issued by the service.
+	Provider   postgres.ColumnString     // Legacy identity provider namespace (wechat or qq).
+	AppID      postgres.ColumnString     // Legacy provider application ID.
+	OpenID     postgres.ColumnString     // Legacy provider OpenID.
+	UnionID    postgres.ColumnString     // Optional provider UnionID, recorded only; it never merges Accounts.
+	Nickname   postgres.ColumnString     // Legacy QQ display nickname.
+	AvatarURL  postgres.ColumnString     // Legacy QQ avatar URL.
+	CreatedAt  postgres.ColumnTimestampz // When the Account was first created.
+	Issuer     postgres.ColumnString     // Issuer of the verified Casdoor identity.
+	Subject    postgres.ColumnString     // Stable UUID of the verified Casdoor identity.
+	DisabledAt postgres.ColumnTimestampz // When an authoritative lookup disabled access; NULL while active.
 
 	AllColumns     postgres.ColumnList
 	MutableColumns postgres.ColumnList
@@ -67,31 +70,37 @@ func newIdentityAccountsTable(schemaName, tableName, alias string) *IdentityAcco
 
 func newIdentityAccountsTableImpl(schemaName, tableName, alias string) identityAccountsTable {
 	var (
-		IDColumn        = postgres.StringColumn("id")
-		ProviderColumn  = postgres.StringColumn("provider")
-		AppIDColumn     = postgres.StringColumn("app_id")
-		OpenIDColumn    = postgres.StringColumn("open_id")
-		UnionIDColumn   = postgres.StringColumn("union_id")
-		NicknameColumn  = postgres.StringColumn("nickname")
-		AvatarURLColumn = postgres.StringColumn("avatar_url")
-		CreatedAtColumn = postgres.TimestampzColumn("created_at")
-		allColumns      = postgres.ColumnList{IDColumn, ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, NicknameColumn, AvatarURLColumn, CreatedAtColumn}
-		mutableColumns  = postgres.ColumnList{ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, NicknameColumn, AvatarURLColumn, CreatedAtColumn}
-		defaultColumns  = postgres.ColumnList{CreatedAtColumn}
+		IDColumn         = postgres.StringColumn("id")
+		ProviderColumn   = postgres.StringColumn("provider")
+		AppIDColumn      = postgres.StringColumn("app_id")
+		OpenIDColumn     = postgres.StringColumn("open_id")
+		UnionIDColumn    = postgres.StringColumn("union_id")
+		NicknameColumn   = postgres.StringColumn("nickname")
+		AvatarURLColumn  = postgres.StringColumn("avatar_url")
+		CreatedAtColumn  = postgres.TimestampzColumn("created_at")
+		IssuerColumn     = postgres.StringColumn("issuer")
+		SubjectColumn    = postgres.StringColumn("subject")
+		DisabledAtColumn = postgres.TimestampzColumn("disabled_at")
+		allColumns       = postgres.ColumnList{IDColumn, ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, NicknameColumn, AvatarURLColumn, CreatedAtColumn, IssuerColumn, SubjectColumn, DisabledAtColumn}
+		mutableColumns   = postgres.ColumnList{ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, NicknameColumn, AvatarURLColumn, CreatedAtColumn, IssuerColumn, SubjectColumn, DisabledAtColumn}
+		defaultColumns   = postgres.ColumnList{CreatedAtColumn}
 	)
 
 	return identityAccountsTable{
 		Table: postgres.NewTable(schemaName, tableName, alias, allColumns...),
 
 		//Columns
-		ID:        IDColumn,
-		Provider:  ProviderColumn,
-		AppID:     AppIDColumn,
-		OpenID:    OpenIDColumn,
-		UnionID:   UnionIDColumn,
-		Nickname:  NicknameColumn,
-		AvatarURL: AvatarURLColumn,
-		CreatedAt: CreatedAtColumn,
+		ID:         IDColumn,
+		Provider:   ProviderColumn,
+		AppID:      AppIDColumn,
+		OpenID:     OpenIDColumn,
+		UnionID:    UnionIDColumn,
+		Nickname:   NicknameColumn,
+		AvatarURL:  AvatarURLColumn,
+		CreatedAt:  CreatedAtColumn,
+		Issuer:     IssuerColumn,
+		Subject:    SubjectColumn,
+		DisabledAt: DisabledAtColumn,
 
 		AllColumns:     allColumns,
 		MutableColumns: mutableColumns,

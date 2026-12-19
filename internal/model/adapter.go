@@ -7,22 +7,22 @@ import (
 )
 
 // NewAuthenticator adapts the identity service's credential resolution to the
-// upload authority the model credential operation requires, so the credential
+// management authority the model credential operation requires, so the credential
 // rules of the family it belongs to are stated once and its outcomes are the
 // ones the transports already map.
 func NewAuthenticator(accounts *identity.Service) Authenticator {
-	return uploaderAuthenticator{accounts: accounts}
+	return managementAuthenticator{accounts: accounts}
 }
 
-// uploaderAuthenticator resolves one upload credential. The Sender's identity
-// is not needed here: upload authority alone authorizes the operation.
-type uploaderAuthenticator struct {
+// managementAuthenticator resolves one management credential. The Sender's identity
+// is not needed here: management authority alone authorizes the operation.
+type managementAuthenticator struct {
 	accounts *identity.Service
 }
 
-// Authenticate reports whether the presented credential authorizes upload and
+// Authenticate reports whether the presented credential authorizes management and
 // model access, which is the authority this operation requires.
-func (a uploaderAuthenticator) Authenticate(ctx context.Context, rawCredential string) error {
-	_, err := a.accounts.Authenticate(ctx, rawCredential, identity.ScopeUploader)
+func (a managementAuthenticator) Authenticate(ctx context.Context, rawCredential string) error {
+	_, err := a.accounts.Authenticate(ctx, rawCredential, identity.ScopeUserSession)
 	return err
 }

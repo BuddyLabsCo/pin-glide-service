@@ -50,7 +50,7 @@ async function issueModelCredential({ session, model, now }) {
   const response = await session.request({
     method: 'POST',
     path: credentialsPath,
-    token: session.token('model', 'uploader'),
+    token: session.token('model', 'user_session'),
   });
   if (response.status !== 200) {
     throw new Error(`Model credential issuance returned ${response.status}`);
@@ -172,10 +172,10 @@ export async function runModelScenarios({
     session,
     'model credential authority refusals',
     async () => {
-      const management = await credentialRefusal(
+      const upload = await credentialRefusal(
         session,
         'model',
-        'user_session',
+        'uploader',
         401,
         'credential_invalid',
       );
@@ -190,7 +190,7 @@ export async function runModelScenarios({
       const expired = await credentialRefusal(
         session,
         'model-expired',
-        'uploader',
+        'user_session',
         401,
         'credential_expired',
       );
@@ -198,11 +198,11 @@ export async function runModelScenarios({
       const revoked = await credentialRefusal(
         session,
         'model-revoked',
-        'uploader',
+        'user_session',
         401,
         'credential_revoked',
       );
-      return { management, refresh, expired, revoked };
+      return { upload, refresh, expired, revoked };
     },
   );
 
@@ -213,28 +213,28 @@ export async function runModelScenarios({
       const disabled = await faults.withDisabled(() => credentialRefusal(
         session,
         'model',
-        'uploader',
+        'user_session',
         503,
         'model_configuration_unavailable',
       ));
       const missing = await faults.withMissing(() => credentialRefusal(
         session,
         'model',
-        'uploader',
+        'user_session',
         503,
         'model_configuration_unavailable',
       ));
       const invalidParent = await faults.withInvalidParentKey(() => credentialRefusal(
         session,
         'model',
-        'uploader',
+        'user_session',
         502,
         'model_provider_error',
       ));
       const connectivity = await faults.withConnectivity(() => credentialRefusal(
         session,
         'model',
-        'uploader',
+        'user_session',
         502,
         'model_provider_error',
       ));

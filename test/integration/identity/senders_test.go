@@ -3,7 +3,6 @@
 package identity_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -15,75 +14,24 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
 
-// Invalid names must fail before either provider can create or restore a Sender.
-// The existing login tests only validate authorization codes and Sender IDs.
+// Invalid names cannot consume a usable challenge or change a saved Sender.
 func TestSenderLoginRejectsInvalidDeviceNames(t *testing.T) {
-	environment := startLogin(t)
-	environment.qq.Accept("name-code", identity.Identity{AppID: "app", OpenID: "owner"})
-	environment.provider.Accept("name-code", identity.Identity{AppID: "app", OpenID: "owner"})
-	for _, provider := range []string{"qq", "wechat"} {
-		for _, name := range []string{"", `,"deviceName":null`, `,"deviceName":12`, `,"deviceName":false`, `,"deviceName":{}`, `,"deviceName":[]`, `,"deviceName":""`, `,"deviceName":" \t\n\u3000"`, `,"deviceName":"Phone\u0000"`, fmt.Sprintf(`,"deviceName":%q`, strings.Repeat("界", 65))} {
-			body := fmt.Sprintf(`{%q:"name-code"%s}`, provider+"Code", name)
-			status, payload, _ := post(t, environment, "/v1/auth/"+provider, body)
-			var failure problem
-			if err := json.Unmarshal(payload, &failure); err != nil {
-				t.Fatal(err)
-			}
-			if status != http.StatusUnprocessableEntity || failure.Code != "validation_failed" {
-				t.Errorf("%s %s: status=%d code=%s, want 422 validation_failed", provider, name, status, failure.Code)
-			}
-		}
+	e := startLogin(t)
+	e.provider.Accept("name-code", identity.Identity{AppID: "app", OpenID: "owner"})
+	issued := e.loginOK(t, `{"wechatCode":"name-code","deviceName":"Original Sender"}`)
+	body, _ := e.prepareLogin(t, `{"wechatCode":"name-code","senderId":"`+issued.SenderID+`","deviceName":"Valid replacement"}`)
+	base := strings.TrimSuffix(strings.Replace(body, `"deviceName":"Valid replacement",`, "", 1), "}")
+	for _, name := range []string{"", `,"deviceName":null`, `,"deviceName":12`, `,"deviceName":false`, `,"deviceName":{}`, `,"deviceName":[]`,
+		`,"deviceName":""`, `,"deviceName":" \t\n\u3000"`, `,"deviceName":"Phone\u0000"`, fmt.Sprintf(`,"deviceName":%q`, strings.Repeat("界", 65))} {
+		e.loginFails(t, base+name+"}", http.StatusUnprocessableEntity)
 	}
-	if count := environment.count(t, `SELECT (SELECT count(*) FROM pin_glide.identity_sender_registrations) + (SELECT count(*) FROM pin_glide.identity_accounts) + (SELECT count(*) FROM pin_glide.identity_credentials)`); count != 0 {
-		t.Fatalf("invalid names created %d identity rows", count)
+	status, inventory := e.senderInventory(t, issued.UserSession.Token)
+	items, _ := inventory["items"].([]any)
+	if status != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["deviceName"] != "Original Sender" {
+		t.Fatalf("invalid names changed Sender inventory: %d %v", status, inventory)
 	}
-}
-
-// Reject NUL before consuming login proof, and preserve the restored Sender's
-// name and credentials when PostgreSQL cannot represent the supplied name.
-func TestSenderLoginRejectsNULBeforeProofAndPreservesSender(t *testing.T) {
-	environment := startLogin(t)
-	environment.qq.Accept("name-code", identity.Identity{AppID: "app", OpenID: "owner"})
-	environment.provider.Accept("name-code", identity.Identity{AppID: "app", OpenID: "owner"})
-	for _, provider := range []string{"qq", "wechat"} {
-		status, payload, _ := post(t, environment, "/v1/auth/"+provider,
-			fmt.Sprintf(`{%q:"name-code","deviceName":"Original Sender"}`, provider+"Code"))
-		if status != http.StatusOK {
-			t.Fatalf("%s setup login: %d %s", provider, status, payload)
-		}
-		issued := decodeBundle(t, payload)
-		// An unusable proof makes an accidental provider call observable as 401.
-		for _, request := range []struct{ code, senderID string }{
-			{"name-code", ""},
-			{"name-code", issued.SenderID},
-			{"unregistered-code", ""},
-			{"unregistered-code", issued.SenderID},
-		} {
-			body := fmt.Sprintf(`{%q:%q,"deviceName":"Phone\u0000","senderId":%q}`, provider+"Code", request.code, request.senderID)
-			status, payload, _ := post(t, environment, "/v1/auth/"+provider, body)
-			var failure problem
-			if err := json.Unmarshal(payload, &failure); err != nil {
-				t.Fatal(err)
-			}
-			if status != http.StatusUnprocessableEntity || failure.Code != "validation_failed" {
-				t.Errorf("%s NUL name, code=%s, senderId=%s: status=%d code=%s, want 422 validation_failed", provider, request.code, request.senderID, status, failure.Code)
-			}
-		}
-		status, inventory := environment.senderInventory(t, issued.UserSession.Token)
-		items, _ := inventory["items"].([]any)
-		if status != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["senderId"] != issued.SenderID || items[0].(map[string]any)["deviceName"] != "Original Sender" {
-			t.Fatalf("%s invalid login changed Sender inventory: %d %v", provider, status, inventory)
-		}
-		credentials := identity.NewService(environment.pool)
-		for scope, token := range map[identity.Scope]string{
-			identity.ScopeUserSession: issued.UserSession.Token,
-			identity.ScopeUploader:    issued.Uploader.Token,
-			identity.ScopeRefresh:     issued.Refresh.Token,
-		} {
-			if senderID, err := credentials.Authenticate(context.Background(), token, scope); err != nil || senderID != issued.SenderID {
-				t.Errorf("%s invalid login changed %s: senderId=%s err=%v", provider, scope, senderID, err)
-			}
-		}
+	if restored := e.loginOK(t, body); restored.SenderID != issued.SenderID {
+		t.Fatal("valid retry did not restore the Sender")
 	}
 }
 
@@ -117,11 +65,11 @@ func TestSenderInventoryAndNameRestoration(t *testing.T) {
 	environment.qq.Accept("other-app", identity.Identity{AppID: "other-app", OpenID: "owner"})
 	environment.provider.Accept("owner", identity.Identity{AppID: "app", OpenID: "owner"})
 	name := strings.Repeat("📱", 64)
-	actor := environment.qqLoginOK(t, fmt.Sprintf(`{"qqCode":"owner","deviceName":%q}`, " \u3000"+name+"\t"))
-	loggedOut := environment.qqLoginOK(t, `{"qqCode":"owner","deviceName":"duplicate"}`)
-	target := environment.qqLoginOK(t, `{"qqCode":"owner","deviceName":"duplicate"}`)
-	foreign := environment.qqLoginOK(t, `{"qqCode":"foreign","deviceName":"Foreign"}`)
-	environment.qqLoginOK(t, `{"qqCode":"other-app","deviceName":"Other App"}`)
+	actor := environment.loginOK(t, fmt.Sprintf(`{"qqCode":"owner","deviceName":%q}`, " \u3000"+name+"\t"))
+	loggedOut := environment.loginOK(t, `{"qqCode":"owner","deviceName":"duplicate"}`)
+	target := environment.loginOK(t, `{"qqCode":"owner","deviceName":"duplicate"}`)
+	foreign := environment.loginOK(t, `{"qqCode":"foreign","deviceName":"Foreign"}`)
+	environment.loginOK(t, `{"qqCode":"other-app","deviceName":"Other App"}`)
 	environment.loginOK(t, `{"wechatCode":"owner","deviceName":"WeChat"}`)
 	logoutOK(t, environment, loggedOut.UserSession.Token, "")
 	environment.seedPairing(t, "named-receiver", "named-pairing", actor.SenderID)
@@ -134,15 +82,15 @@ func TestSenderInventoryAndNameRestoration(t *testing.T) {
 	}
 	assertSenderItems(t, payload, actor.SenderID, name, []string{loggedOut.SenderID, target.SenderID})
 	// A foreign proof, an unknown ID and a revoked ID cannot rename the original.
-	environment.qqLoginFails(t, fmt.Sprintf(`{"qqCode":"foreign","senderId":%q,"deviceName":"stolen"}`, actor.SenderID), http.StatusNotFound, "resource_not_found")
-	environment.qqLoginFails(t, `{"qqCode":"owner","senderId":"unknown","deviceName":"unknown"}`, http.StatusNotFound, "resource_not_found")
-	environment.qqLoginFails(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":" \u3000"}`, actor.SenderID), http.StatusUnprocessableEntity, "validation_failed")
+	environment.loginFails(t, fmt.Sprintf(`{"qqCode":"foreign","senderId":%q,"deviceName":"stolen"}`, actor.SenderID), http.StatusNotFound)
+	environment.loginFails(t, `{"qqCode":"owner","senderId":"unknown","deviceName":"unknown"}`, http.StatusNotFound)
+	environment.loginFails(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":" \u3000"}`, actor.SenderID), http.StatusUnprocessableEntity)
 	status, payload = environment.senderInventory(t, actor.UserSession.Token)
 	if status != http.StatusOK {
 		t.Fatalf("invalid restoration changed M: %d %v", status, payload)
 	}
 	assertSenderItems(t, payload, actor.SenderID, name, []string{loggedOut.SenderID, target.SenderID})
-	restored := environment.qqLoginOK(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":"  Renamed 界  "}`, actor.SenderID))
+	restored := environment.loginOK(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":"  Renamed 界  "}`, actor.SenderID))
 	if restored.SenderID != actor.SenderID || restored.AccountID != actor.AccountID {
 		t.Fatal("restoration changed ownership or ID")
 	}
@@ -159,7 +107,7 @@ func TestSenderInventoryAndNameRestoration(t *testing.T) {
 	}
 	assertSenderItems(t, payload, actor.SenderID, "Renamed 界", []string{loggedOut.SenderID, target.SenderID})
 	revokeOK(t, environment, target.SenderID, restored.UserSession.Token, `{"qqCode":"owner"}`)
-	environment.qqLoginFails(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":"resurrected"}`, target.SenderID), http.StatusConflict, "device_registration_revoked")
+	environment.loginFails(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":"resurrected"}`, target.SenderID), http.StatusConflict)
 	status, payload = environment.senderInventory(t, restored.UserSession.Token)
 	if status != http.StatusOK {
 		t.Fatalf("post-revocation status=%d: %v", status, payload)
@@ -200,7 +148,7 @@ func assertSenderItems(t *testing.T, payload map[string]any, actorID, name strin
 func TestSenderInventoryRequiresCurrentManagementCredential(t *testing.T) {
 	environment := startLogin(t)
 	environment.qq.Accept("owner", identity.Identity{AppID: "app", OpenID: "owner"})
-	actor := environment.qqLoginOK(t, `{"qqCode":"owner","deviceName":"Actor"}`)
+	actor := environment.loginOK(t, `{"qqCode":"owner","deviceName":"Actor"}`)
 	status, payload, _ := post(t, environment, "/v1/pairing-sessions", `{"mode":"new_receiver"}`)
 	if status != http.StatusCreated {
 		t.Fatalf("create Pairing Session: %d %s", status, payload)

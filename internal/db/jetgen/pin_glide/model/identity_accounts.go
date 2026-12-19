@@ -8,17 +8,21 @@
 package model
 
 import (
+	"github.com/google/uuid"
 	"time"
 )
 
 // Configuration Data: one Account per provider identity, no cleanup.
 type IdentityAccounts struct {
-	ID        string    `sql:"primary_key"` // Internal opaque Account identifier issued by the service.
-	Provider  string    // Identity provider namespace: wechat or qq.
-	AppID     string    // Configured provider application that verified this OpenID.
-	OpenID    string    // Provider-verified OpenID within its provider application namespace.
-	UnionID   *string   // Optional provider UnionID, recorded only; it never merges Accounts.
-	Nickname  *string   // Cached display nickname from successful QQ login; NULL if unavailable.
-	AvatarURL *string   // Cached QQ avatar URL from successful login; NULL if unavailable.
-	CreatedAt time.Time // When the Account was first created.
+	ID         string     `sql:"primary_key"` // Internal opaque Account identifier issued by the service.
+	Provider   *string    // Legacy identity provider namespace (wechat or qq).
+	AppID      *string    // Legacy provider application ID.
+	OpenID     *string    // Legacy provider OpenID.
+	UnionID    *string    // Optional provider UnionID, recorded only; it never merges Accounts.
+	Nickname   *string    // Legacy QQ display nickname.
+	AvatarURL  *string    // Legacy QQ avatar URL.
+	CreatedAt  time.Time  // When the Account was first created.
+	Issuer     *string    // Issuer of the verified Casdoor identity.
+	Subject    *uuid.UUID // Stable UUID of the verified Casdoor identity.
+	DisabledAt *time.Time // When an authoritative lookup disabled access; NULL while active.
 }

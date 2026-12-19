@@ -98,6 +98,10 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 	}
 
 	err = s.inTransaction(ctx, func(tx *sql.Tx) error {
+		// Account status changes cancel grants under the same Account lock.
+		if err := lockActiveSenderAccount(ctx, tx, request.SenderID); err != nil {
+			return err
+		}
 		claimed, err := claimSession(ctx, tx, request.SessionID, request.SenderID)
 		if err != nil {
 			return err

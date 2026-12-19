@@ -15,7 +15,7 @@ type Scope string
 const (
 	// ScopeUserSession authorizes the Sender's own management operations.
 	ScopeUserSession Scope = "user_session"
-	// ScopeUploader authorizes uploads, own results and model credentials.
+	// ScopeUploader authorizes uploads and own results.
 	ScopeUploader Scope = "uploader"
 	// ScopeRefresh renews that Sender's user-session and uploader bundle.
 	ScopeRefresh Scope = "refresh"
@@ -53,13 +53,6 @@ type Identity struct {
 	AppID    string
 	OpenID   string
 	UnionID  string
-	Profile  *DisplayProfile
-}
-
-// DisplayProfile is optional provider display data, never identity proof.
-type DisplayProfile struct {
-	Nickname  string
-	AvatarURL string
 }
 
 // AccountProfile is an Account's service identity and optional cached display
@@ -75,13 +68,6 @@ type AccountProfile struct {
 type Provider interface {
 	Kind() ProviderKind
 	Verify(ctx context.Context, code string) (Identity, error)
-}
-
-// LoginProvider optionally retrieves display data using the same verified
-// authorization as login. Other identity proofs use Verify without profiles.
-type LoginProvider interface {
-	Provider
-	VerifyLogin(ctx context.Context, code string) (Identity, error)
 }
 
 // Proof is one provider-selected fresh identity proof.
@@ -113,13 +99,12 @@ type Sender struct {
 	CreatedAt  time.Time
 }
 
-// LoginRequest is one fresh provider login. An empty SenderID asks for a new
-// installation registration; a supplied one may only restore an owned, active
-// registration, never recreate one.
+// LoginRequest carries the signed ID token for one Sender challenge.
 type LoginRequest struct {
+	ContextID  string
+	IDToken    string
+	SenderID   *string
 	DeviceName string
-	Proof      Proof
-	SenderID   string
 }
 
 // RefreshRequest is one ordered renewal: the token that authorizes it, the

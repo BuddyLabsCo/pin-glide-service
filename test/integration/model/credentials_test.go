@@ -22,11 +22,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	bailianfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/bailian"
+	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
 	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
@@ -36,7 +38,6 @@ const (
 	// credentialsPath is the implemented model credential operation.
 	credentialsPath = "/v1/model/credentials"
 	// loginPath issues the upload credential that operation requires.
-	loginPath = "/v1/auth/wechat"
 	// logoutPath ends one Sender's access without closing its registration.
 	logoutPath = "/v1/auth/logout"
 	// fixturePath is the accepted model credential contract, relative to this
@@ -122,6 +123,7 @@ type modelCredential struct {
 // environment is one composed service with its disposable database and the
 // faked WeChat, QQ and Bailian boundaries.
 type environment struct {
+	casdoor  *fakecasdoor.Fake
 	service  *harness.Service
 	provider *wechatfake.Fake
 	qq       *qqfake.Fake
@@ -153,8 +155,12 @@ func startLogging(t *testing.T, logger *slog.Logger) *environment {
 	if logger == nil {
 		logger = observability.NewLogger(os.Stderr, "integration")
 	}
+	casdoor := fakecasdoor.New(t)
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}, Bailian: mint, Logger: logger}
+	casdoor.Configure(t, &deps)
 	return &environment{
-		service:  harness.StartProvidersLogging(t, postgres.DSN, []identity.Provider{provider, qqProvider}, mint, logger),
+		casdoor:  casdoor,
+		service:  harness.StartServiceWithDependencies(t, postgres.DSN, deps),
 		provider: provider,
 		qq:       qqProvider,
 		mint:     mint,
@@ -184,32 +190,14 @@ func (e *environment) disable(t *testing.T) {
 
 // sender logs in one installation, restoring senderID when it is given, and
 // returns the credentials its holder uses.
-func (e *environment) sender(t *testing.T, code, openID, senderID string) senderBundle {
+func (e *environment) sender(t *testing.T, _ string, openID, senderID string) senderBundle {
 	t.Helper()
-
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-	body := fmt.Sprintf(`{"deviceName":"Test Sender","wechatCode":%q}`, code)
+	var saved *string
 	if senderID != "" {
-		body = fmt.Sprintf(`{"deviceName":"Test Sender","wechatCode":%q,"senderId":%q}`, code, senderID)
+		saved = &senderID
 	}
-	return e.login(t, loginPath, body)
-}
-
-func (e *environment) login(t *testing.T, path, body string) senderBundle {
-	t.Helper()
-
-	response, payload, err := e.post(path, body, "")
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("login status = %d, want %d: %s", response.StatusCode, http.StatusOK, payload)
-	}
-
-	issued := senderBundle{}
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode login payload: %v: %s", err, payload)
-	}
+	var issued senderBundle
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, saved, &issued)
 	return issued
 }
 
@@ -422,7 +410,7 @@ func TestModelCredentialsReturnTheProviderKeyWithItsConfigurationSnapshot(t *tes
 	actualExpiry := time.Now().UTC().Add(20 * time.Minute).Truncate(time.Second)
 	environment.mint.Answer(model.Credential{APIKey: "st-issued-key", ExpiresAt: actualExpiry})
 
-	response, payload, err := environment.credentials(sender.Uploader.Token)
+	response, payload, err := environment.credentials(sender.UserSession.Token)
 	if err != nil {
 		t.Fatalf("model credentials: %v", err)
 	}

@@ -32,6 +32,7 @@ type Dependencies struct {
 	Database       *sql.DB
 	Identity       *identity.Service
 	LoginDiscovery identity.LoginDiscovery
+	LoginVerifier  identity.LoginVerifier
 	Model          *model.Service
 	Pairing        *pairing.Service
 	Delivery       *delivery.Service
@@ -103,6 +104,7 @@ func newAPI(mux *http.ServeMux, dependencies Dependencies) huma.API {
 	registerHealth(api, dependencies.Database, dependencies.Logger)
 	identityapi.Register(api, dependencies.Identity, dependencies.Pairing)
 	identityapi.RegisterLoginInit(api, dependencies.Identity, dependencies.LoginDiscovery, dependencies.Logger)
+	identityapi.RegisterLoginComplete(api, dependencies.Identity, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Logger)
 	modelapi.Register(api, dependencies.Model)
 	deliveryapi.Register(api, dependencies.Delivery)
 	pairingapi.Register(api, pairingapi.Handlers{

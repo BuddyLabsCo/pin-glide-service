@@ -30,7 +30,8 @@ func concurrentRefresh(environment *loginEnvironment, refreshToken, operationID 
 
 // concurrentLogin posts one login without using testing.T, so a test can race
 // it with another request.
-func concurrentLogin(environment *loginEnvironment, body string) (int, []byte, error) {
+func concurrentLogin(t *testing.T, environment *loginEnvironment, body string) (int, []byte, error) {
+	body, _ = environment.prepareLogin(t, body)
 	status, payload, _, err := concurrentPost(environment, loginPath, body, "")
 	return status, payload, err
 }
@@ -153,7 +154,7 @@ func TestRefreshCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	}()
 	go func() {
 		defer wait.Done()
-		status, payload, err := concurrentLogin(environment,
+		status, payload, err := concurrentLogin(t, environment,
 			`{"deviceName":"Test Sender","wechatCode":"code-family","senderId":"`+racing.SenderID+`"}`)
 		loginPayload = payload
 		switch {

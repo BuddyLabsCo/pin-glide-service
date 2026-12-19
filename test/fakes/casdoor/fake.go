@@ -16,11 +16,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"os"
+	"path/filepath"
 )
 
 const (
+	Subject      = "4e355fe0-9686-4302-8ade-8f12643ee753"
 	ClientID     = "shared-pin-glide-test-id"
 	Callback     = "https://sender.example.test/oidc/callback"
 	ClientSecret = "synthetic-application-secret"
@@ -31,6 +36,8 @@ var pkceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 
 type Fake struct {
 	Server                *httptest.Server
+	signer                jose.Signer
+	StatusFault           atomic.Value
 	Fault                 atomic.Value
 	UnexpectedKeyRequests atomic.Int32
 }
@@ -50,7 +57,8 @@ func New(t *testing.T) *Fake {
 		Key: &key.PublicKey, KeyID: "test-signing-key", Use: "sig", Algorithm: "RS256",
 	}}}
 
-	fake := &Fake{}
+	fake := &Fake{signer: signer}
+	fake.StatusFault.Store("")
 	fake.Fault.Store("")
 	var authorization atomic.Value
 	mux := http.NewServeMux()
@@ -113,6 +121,30 @@ func New(t *testing.T) *Fake {
 		}
 		sendJSON(w, keys)
 	})
+	mux.HandleFunc("GET /api/get-user", func(w http.ResponseWriter, r *http.Request) {
+		id, secret, ok := r.BasicAuth()
+		subject := r.URL.Query().Get("userId")
+		if !ok || id != ClientID || secret != ClientSecret || subject == "" || r.URL.Query().Get("owner") != "buddylabs" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fault := fake.StatusFault.Load()
+		switch fault {
+		case "unavailable":
+			sendJSON(w, map[string]any{"status": "error", "msg": ClientSecret})
+		case "absent":
+			sendJSON(w, map[string]any{"status": "ok", "data": nil})
+		default:
+			owner := "buddylabs"
+			if fault == "wrong-organization" {
+				owner = "other"
+			}
+			sendJSON(w, map[string]any{"status": "ok", "data": map[string]any{
+				"id": subject, "owner": owner, "isForbidden": fault == "disabled",
+				"isDeleted": fault == "deleted", "name": "reused-name",
+			}})
+		}
+	})
 	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		if query.Get("client_id") != ClientID || query.Get("redirect_uri") != Callback ||
@@ -137,15 +169,7 @@ func New(t *testing.T) *Fake {
 			http.Error(w, "invalid code exchange", http.StatusBadRequest)
 			return
 		}
-		token, signErr := jwt.Signed(signer).Claims(jwt.Claims{
-			Issuer: "https://" + r.Host, Subject: "synthetic-casdoor-user",
-			Audience: jwt.Audience{ClientID}, Expiry: jwt.NewNumericDate(time.Now().Add(time.Minute)),
-		}).Claims(map[string]any{"nonce": query.Get("nonce")}).Serialize()
-		if signErr != nil {
-			t.Errorf("sign mock ID token: %v", signErr)
-			http.Error(w, "could not sign fixture", http.StatusInternalServerError)
-			return
-		}
+		token := fake.IDToken(t, Subject, query.Get("nonce"), nil)
 		sendJSON(w, map[string]string{"id_token": token})
 	})
 	fake.Server = httptest.NewTLSServer(mux)
@@ -156,4 +180,32 @@ func New(t *testing.T) *Fake {
 func sendJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (f *Fake) Configure(t *testing.T, deps *api.Dependencies) {
+	t.Helper()
+	discovery := casdoor.NewDiscovery(f.Server.URL, "buddylabs", ClientID, f.Server.Client())
+	secretPath := filepath.Join(t.TempDir(), "client-secret")
+	if err := os.WriteFile(secretPath, []byte(ClientSecret+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deps.LoginDiscovery = discovery
+	deps.LoginVerifier = casdoor.NewLoginVerifier(discovery, secretPath)
+}
+
+func (f *Fake) IDToken(t *testing.T, subject, nonce string, override map[string]any) string {
+	t.Helper()
+	now := time.Now().Unix()
+	claims := map[string]any{
+		"iss": f.Server.URL, "sub": subject, "aud": ClientID, "iat": now, "exp": now + 60,
+		"nonce": nonce, "tokenType": "id-token", "name": "reused-name",
+	}
+	for key, value := range override {
+		claims[key] = value
+	}
+	token, err := jwt.Signed(f.signer).Claims(claims).Serialize()
+	if err != nil {
+		t.Fatalf("sign fixture ID token: %v", err)
+	}
+	return token
 }

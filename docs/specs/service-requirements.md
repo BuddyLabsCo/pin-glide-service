@@ -16,44 +16,22 @@ No offline ciphertext backlog, historical SMS API, server-side inference, additi
 
 ## 2. Identities and authorization
 
-- An Account is associated with the provider, configured AppID and verified OpenID. WeChat and QQ identities remain separate even when their AppID and OpenID strings match. Allocate an internal Account ID. UnionID is optional and does not automatically merge Accounts.
-- Any successfully verified identity for a completely configured approved mobile app can create/associate an Account. No allowlist, invitation or approval gate.
-- Neither provider pair is required at process startup. A missing or partial pair fails only an operation that uses that provider, without issuing identity.
-- QQ uses the mobile server-side authorization-code flow. The service exchanges the code with its configured AppID and AppKey, then trusts only the provider-returned OpenID bound to that AppID. UnionID permission is not required.
-- Successful QQ Sender login caches the authorized nickname and QQ avatar URL on that Account, including when restoring an existing Sender. A later successful login updates the shared cache. Profile-provider failure preserves existing values; an uncached Account remains readable with null display fields. Profile data never proves identity.
-- `GET /v1/self/account` accepts Sender U or active, current-generation Receiver R. It derives the Account from that credential and reads only the cached profile. Reading never calls QQ, writes profiles, renews provider tokens, consumes Receiver issuance grants, or changes connections/presence, regardless of cache age. M, F and restricted B credentials are refused. Message upload remains U-only.
-- Sender and Receiver identities are app-installation registrations. The service assigns deviceId. Reinstallation creates a new identity and requires re-pairing.
-- Sender re-login supplies fresh WeChat or QQ authorization and its saved deviceId. Restore only an active registration owned by that Account. deviceId alone is not authentication, and this is not a hardware/cloning proof.
+- Each verified Casdoor issuer and subject UUID maps to one internal Account ID. A new subject gets a separate Account even when a name or email is reused.
+- Sender starts sign-in with `POST /v2/auth/login/init`, then uses the system browser and S256 PKCE. It sends the signed ID token, context ID and device name to `POST /v2/auth/login/complete`.
+- Service checks the signature, issuer, audience, token times, UUID subject and login nonce. It confirms active status by UUID in the configured Organization using the Application's server-side client secret.
+- Confirmed inactivity revokes credentials and cancels unfinished Pairing work while preserving Device Registrations and established Pairings. An inconclusive lookup returns 503 and leaves local state intact.
+- `GET /v1/self/account` accepts Sender M or an active current-generation Receiver R. It returns the internal Account ID and any existing legacy display fields. New Accounts have null display fields.
+- Service assigns a distinct registration ID to each app installation. Omit `senderId` to register a new Sender. With a saved ID, Service restores only an owned active registration.
 - Ordinary Sender logout stops new local forwarding and revokes its service credentials while preserving its Pairings and local pairing keys.
 - Account switching revokes the old Sender credentials, removes that Sender's own Pairings, clears its old local identity/keys, and creates a new registration.
 - Ordinary management changes only the current Sender's associations. Fresh WeChat or QQ identity verification additionally permits Account-owner security revocation of any owned device. Global Receiver revocation closes its connection and affects all of its Pairings.
 - A shared Receiver may have independent Pairings with multiple Senders in the same Account. Removing one Pairing does not remove the others or close their shared delivery connection.
 
-### QQ display-profile authorization
-
-Use the existing Android `Tencent.loginServerSide` flow with profile authorization
-in its scope (the SDK documents `get_simple_userinfo`). The configured AppID must
-have access to the profile API, and the QQ user must authorize that access.
-See QQ's [server-side login](https://wiki.connect.qq.com/server-side登录模式/)
-and [OpenAPI prerequisites](https://wiki.connect.qq.com/openapi调用说明_oauth2-0/).
-
-After verifying AppID/OpenID, login calls
-[`get_user_info`](https://wiki.connect.qq.com/get_user_info/) using that login's
-access token, AppID as `oauth_consumer_key`, and verified OpenID. Cache `nickname`
-and `figureurl_qq_2`, falling back to `figureurl_qq_1` when the larger QQ avatar
-is absent. Store the URL, not an image. Failed, incomplete or `is_lost` responses
-leave the cache unchanged. Recovery and revocation proofs do not fetch profiles.
-The service never stores QQ access/refresh tokens or renews them.
-
-Schema Sync adds nullable `nickname` and `avatar_url` columns to existing Accounts.
-No data backfill or transition script is needed; existing IDs and relationships
-remain intact. Existing/provider Accounts without a cache return null display fields.
-
 ### Sender login, security revocation and re-pairing
 
 The user approved these lifecycle rules in [Sender lifecycle and re-pairing](https://github.com/BuddyLabsCo/pin-glide-service/issues/2#issuecomment-6080579614).
 
-Fresh verified WeChat or QQ login restoring the same active Sender atomically revokes its previous M/U/F family and issues a new family, preserving Pairings and local keys. Serialize issuance with refresh/logout/security revocation; delayed old operations cannot restore the replaced family. A revoked previous family cannot revoke a later freshly authenticated family. Ordinary refresh keeps its approved access-token overlap rules.
+Completing Casdoor sign-in consumes the challenge and issues M/U/F in one transaction. Restoration replaces the previous credential family and preserves Pairings. If a response is lost, start a new sign-in. Serialize issuance with refresh/logout/security revocation; delayed old operations cannot restore the replaced family. A revoked previous family cannot revoke a later freshly authenticated family. Ordinary refresh keeps its approved access-token overlap rules.
 
 Account-owner security revocation of a Sender permanently closes that registration, invalidates all its credentials, cancels its unfinished authorized pairing operations and removes its Pairings. The old deviceId cannot be restored. A fresh login without the old Sender ID creates a new registration for subsequent re-pairing. Return 409 device_registration_revoked for an owned security-revoked Sender ID; unknown or caller-invisible IDs return 404 resource_not_found. Never recreate a supplied old ID. Other Senders' Pairings and the Receiver's shared credential/connection remain unaffected. Previously admitted Deliveries retain the original authorization/lifecycle rule. Ordinary logout and refresh-family replay revocation do not permanently close a registration.
 
@@ -71,8 +49,8 @@ All service credentials are independent, unpredictable opaque tokens. Store only
 
 | Credential | Holder and authority | Lifetime |
 | --- | --- | --- |
-| User Session token M | One Sender; own Pairing/device management | 3 hours |
-| Uploader token U | Same Sender; uploads, own result lookup, model configuration/temporary-key requests | 3 hours |
+| User Session token M | One Sender; own Pairing/device management, account reads and model keys | 3 hours |
+| Uploader token U | Same Sender; uploads and own result lookup | 3 hours |
 | Refresh token F | Renew that Sender's M and U bundle | Sliding 7 days |
 | Receiver token R | One Receiver; its delivery subscription/receipts and authenticated pairing-session creation | Until revocation |
 | Pairing token B | One receiver-side Pairing Session; restricted handshake, completion and authorized credential redemption | 5 minutes |
@@ -81,7 +59,7 @@ All service credentials are independent, unpredictable opaque tokens. Store only
 
 A login/refresh returns M, U and F with expiry timestamps. Both foreground management and background uploading share one single-flight refresher. Refresh before a required operation when access expiry is within 5 minutes, or after an access-expired rejection that occurred before business work.
 
-Each successful refresh generates fresh M/U/F, with expiration now + 3h/3h/7d. No additional absolute session-age cap. Seven days without successful renewal requires WeChat or QQ login. Existing M/U tokens keep their original expirations during ordinary rotation.
+Each successful refresh generates fresh M/U/F, with expiration now + 3h/3h/7d. No additional absolute session-age cap. Seven days without successful renewal requires Casdoor sign-in. Existing M/U tokens keep their original expirations during ordinary rotation.
 
 Use the approved operation ID and attempt ordering: original attempt 0, at most one uncertain-transport retransmission attempt 1, same operation ID. If attempt 1 reaches the service first while F is still current, it can perform the original rotation; a later attempt 0 is superseded. The 30-second overlap/original-expiry check applies only when a higher attempt uses an already-consumed immediate predecessor. A recorded lower/equal attempt is superseded without new issuance or family revocation. Preserve this guard after later operations advance the family.
 
@@ -263,11 +241,11 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 
 | Operation | Credential | Purpose |
 | --- | --- | --- |
-| POST /v1/auth/wechat | fresh WeChat code | Create/restore Account and Sender registration; issue M/U/F |
-| POST /v1/auth/qq | fresh QQ code | Create/restore Account and Sender registration; issue M/U/F |
+| POST /v2/auth/login/init | None | Start a five-minute login challenge |
+| POST /v2/auth/login/complete | Signed Casdoor ID token and login context | Issue M/U/F for a new or restored Sender |
 | POST /v1/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
 | POST /v1/auth/logout | valid Sender self access credential or F; M for switch_account | Revoke current Sender credentials; Account switching also removes own Pairings |
-| GET /v1/self/account | U or active current-generation R | Own Account identity and cached display profile |
+| GET /v1/self/account | M or active current-generation R | Own Account identity and cached display profile |
 | GET /v1/self/receivers | M | Own Receiver list, aliases and presence |
 | PATCH /v1/self/pairings/{id} | M | Rename own association alias |
 | DELETE /v1/self/pairings/{id} | M | Remove own association only |
@@ -277,7 +255,7 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | POST /v1/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
 | DELETE /v1/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
 | POST /v1/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
-| POST /v1/model/credentials | U | Temporary provider key plus configuration |
+| POST /v1/model/credentials | M | Temporary provider key plus configuration |
 | POST /v1/messages | U | Per-Receiver synchronous 207 results |
 | GET /v1/messages/{messageId} | U | Own metadata only, if retained; no ciphertext/history |
 | GET /health | none | Sanitized service/database health |
@@ -297,8 +275,8 @@ Common response objects:
 
 | Operation | Request | Success |
 | --- | --- | --- |
-| POST /v1/auth/wechat | wechatCode, required deviceName; optional saved senderId | 200 CredentialBundle; omit senderId to request a new registration |
-| POST /v1/auth/qq | qqCode, required deviceName; optional saved senderId | 200 CredentialBundle; omit senderId to request a new registration |
+| POST /v2/auth/login/init | No body | 200 LoginChallenge |
+| POST /v2/auth/login/complete | contextId, idToken, required deviceName, optional senderId | 200 CredentialBundle |
 | POST /v1/auth/refresh | refreshToken, operationId, attempt (0 or 1) | 200 CredentialBundle plus the accepted operationId and attempt |
 | POST /v1/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
 | GET /v1/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |
@@ -533,7 +511,7 @@ Repository performance tests, load/benchmark plans, latency sampling procedures 
 
 ### Required scenarios
 
-- Fresh WeChat and QQ login, same-Account restore, provider namespace separation, Account switch and cross-Account rejection.
+- Casdoor sign-in, single-use challenge redemption, same-Account restore, subject isolation, Account switch and cross-Account rejection.
 - Fresh re-login atomically replacing the old family without losing Pairings; security-revoked Sender ID refusing restoration; delayed old refresh unable to restore/revoke the new family.
 - M/U/F scope separation, refresh with expired access, family replay/overlap/order, response loss and logout races.
 - First Receiver credential, add-Sender non-interference, owner recovery, superseded grants and pending-upgrade revocation.
