@@ -81,7 +81,7 @@ SELECT (SELECT count(*) FROM pin_glide.identity_accounts),
 			t.Fatalf("persisted %d Accounts, %d Senders and %d active credentials, want %d, %d and %d",
 				accountCount, senderCount, activeCount, accounts, senders, 3*senders)
 		}
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, service.BaseURL+"/v1/self/senders", nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, service.BaseURL+"/v2/self/senders", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

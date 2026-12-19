@@ -26,7 +26,7 @@ type CredentialBundle struct {
 	Refresh     IssuedCredential `json:"refresh" doc:"Renewal credential F sent in the refreshToken body field for refresh or ordinary logout; sliding seven-day lifetime"`
 }
 
-// RefreshRequest is the accepted POST /v1/auth/refresh body.
+// RefreshRequest is the accepted POST /v2/auth/refresh body.
 type RefreshRequest struct {
 	RefreshToken string `json:"refreshToken" required:"true" minLength:"1" maxLength:"512" doc:"Current renewal credential F; the client persists its operation state before sending it, and it never travels in a URL"`
 	OperationID  string `json:"operationId" required:"true" minLength:"1" maxLength:"128" doc:"Client-generated identifier of one renewal operation, reused by that operation's retransmission"`
@@ -41,7 +41,7 @@ type RefreshBundle struct {
 	Attempt     int    `json:"attempt" doc:"Attempt number this renewal committed"`
 }
 
-// LogoutRequest is the accepted POST /v1/auth/logout body. The body itself is
+// LogoutRequest is the accepted POST /v2/auth/logout body. The body itself is
 // optional: a Sender that still holds access authority sends only the
 // Authorization header, and one whose access has expired sends its renewal
 // credential here instead. Switching Accounts removes the Sender's own

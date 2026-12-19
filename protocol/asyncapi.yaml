@@ -67,6 +67,11 @@ channels:
       credential itself is an HTTPS operation, so the restricted credential
       never travels over this channel twice.
 
+      An Account switch through POST /v2/auth/logout cancels the switching
+      Sender's unfinished sessions and temporary issuance grants. Those
+      sessions report canceled and their channels close with 1008 after cleanup
+      commits.
+
       A recover_receiver session replaces the credential of an existing
       Receiver instead of forming a Pairing. Its two authenticated reports
       state which existing Pairing keys survived: the approving Sender reports

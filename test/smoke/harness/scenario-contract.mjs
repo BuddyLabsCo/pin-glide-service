@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { runProcess } from '../support/commands.mjs';
 
 const openAPI = 'generated/protocol/openapi.yaml';
@@ -18,6 +19,20 @@ export async function loadReleaseContracts(root, sourceCommit, run = runProcess)
     throw new Error(`Published contracts for ${sourceCommit} are unavailable in the local repository`, { cause: error });
   }
 }
+
+export function authPathsFromOpenAPI(document) {
+  const paths = {};
+  for (const [, path, operation] of document.matchAll(/^  (\/v\d+\/auth\/(refresh|logout)):\r?$/gm)) {
+    if (paths[operation]) throw new Error('OpenAPI publishes multiple Sender auth versions');
+    paths[operation] = path;
+  }
+  if (!paths.refresh || !paths.logout) throw new Error('OpenAPI is missing Sender refresh or logout');
+  return paths;
+}
+
+export const localAuthPaths = authPathsFromOpenAPI(
+  readFileSync(new URL(`../../../${openAPI}`, import.meta.url), 'utf8'),
+);
 
 // The published close meanings are the authority for what a connection must
 // send, so scenarios assert against them rather than a second copy.

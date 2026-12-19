@@ -16,7 +16,7 @@ func TestPublishedHTTPDescriptionKeepsSenderInventoryContract(t *testing.T) {
 			Required []string `json:"required"`
 		} `json:"item"`
 		Errors map[string][]string `json:"errors"`
-	}](t, "senders_v1.json")
+	}](t, "senders_v2.json")
 	description := published(t)
 	operation := operationOf(t, description, fixture.operationContract)
 	success := successSchemaOf(t, description, operation)

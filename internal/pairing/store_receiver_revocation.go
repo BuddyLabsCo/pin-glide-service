@@ -24,7 +24,7 @@ FROM pin_glide.pairing_sessions
 WHERE receiver_id = $1
   AND state IN ('awaiting_authorization', 'awaiting_confirmation', 'credential_ready', 'credential_issued')
   AND expires_at > $2
-ORDER BY id
+ORDER BY (mode = 'recover_receiver') DESC, id
 FOR UPDATE`
 
 // closeReceiverRegistrationSQL permanently closes one Receiver registration and
@@ -159,7 +159,7 @@ SELECT id, COALESCE(pending_pairing_id, '') FROM pin_glide.pairing_sessions
 WHERE (receiver_id IN (SELECT id FROM pin_glide.identity_receiver_registrations WHERE account_id = $1)
    OR authorized_sender_id IN (SELECT id FROM pin_glide.identity_sender_registrations WHERE account_id = $1))
   AND state IN ('awaiting_authorization', 'awaiting_confirmation', 'credential_ready', 'credential_issued')
-ORDER BY id FOR UPDATE`, accountID)
+ORDER BY (mode = 'recover_receiver') DESC, id FOR UPDATE`, accountID)
 	if err != nil {
 		return nil, err
 	}

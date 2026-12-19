@@ -61,9 +61,9 @@ All service credentials are independent, unpredictable opaque tokens. Store only
 
 A login/refresh returns M, U and F with expiry timestamps. Both foreground management and background uploading share one single-flight refresher. Refresh before a required operation when access expiry is within 5 minutes, or after an access-expired rejection that occurred before business work.
 
-Each successful refresh generates fresh M/U/F, with expiration now + 3h/3h/7d. No additional absolute session-age cap. Seven days without successful renewal requires Casdoor sign-in. Existing M/U tokens keep their original expirations during ordinary rotation.
+Each successful refresh issues M and U for three hours and F for seven days. Existing M and U keep their original expirations. Renewal checks local authority and works during Casdoor outages. Once F expires, the Sender needs a new Casdoor sign-in.
 
-Use the approved operation ID and attempt ordering: original attempt 0, at most one uncertain-transport retransmission attempt 1, same operation ID. If attempt 1 reaches the service first while F is still current, it can perform the original rotation; a later attempt 0 is superseded. The 30-second overlap/original-expiry check applies only when a higher attempt uses an already-consumed immediate predecessor. A recorded lower/equal attempt is superseded without new issuance or family revocation. Preserve this guard after later operations advance the family.
+Send attempt 0 first. After an uncertain response, retry once with attempt 1 and the same operation ID. Either attempt can rotate the current F. Attempt 1 can also replace a lost bundle within 30 seconds if the operation's successor is still current and the consumed F remains unexpired. Replacement retires that successor F and preserves earlier M and U until their original expirations. A recorded lower or equal attempt remains superseded after later rotations.
 
 A genuine unexpired spent-token replay revokes the family and its M/U tokens. Unknown/expired tokens do not revoke guessed or unrelated families. PostgreSQL issuance and logout are serialized. The client atomically stores a new bundle, persists pending-operation state, and rejects callbacks from an old local login/logout generation.
 
@@ -245,8 +245,9 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | --- | --- | --- |
 | POST /v2/auth/login/init | None | Start a five-minute login challenge |
 | POST /v2/auth/login/complete | Signed Casdoor ID token and login context | Issue M/U/F for a new or restored Sender |
-| POST /v1/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
-| POST /v1/auth/logout | valid Sender self access credential or F; M for switch_account | Revoke current Sender credentials; Account switching also removes own Pairings |
+| POST /v2/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
+| POST /v2/auth/logout | One Sender M, U or F. Account switching requires M | Revoke the Sender's family. Account switching also removes its Pairings and cancels unfinished Pairing work. |
+| GET /v2/self/senders | M | List the Account's unrevoked Sender registrations |
 | GET /v1/self/account | M or active current-generation R | Own Account identity and cached display profile |
 | GET /v2/self/receivers | M | Own Receiver list, aliases and presence |
 | PATCH /v2/self/pairings/{id} | M | Rename own association alias |
@@ -280,9 +281,9 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | --- | --- | --- |
 | POST /v2/auth/login/init | No body | 200 LoginChallenge |
 | POST /v2/auth/login/complete | contextId, idToken, required deviceName, optional senderId | 200 CredentialBundle |
-| POST /v1/auth/refresh | refreshToken, operationId, attempt (0 or 1) | 200 CredentialBundle plus the accepted operationId and attempt |
-| POST /v1/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
-| GET /v1/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |
+| POST /v2/auth/refresh | refreshToken, operationId, attempt (0 or 1) | 200 CredentialBundle plus the accepted operationId and attempt |
+| POST /v2/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
+| GET /v2/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |
 | GET /v1/self/account | No body or Account selector | 200 AccountProfile; 401 credential_missing/credential_invalid/credential_expired, 409 device_registration_revoked for a revoked Sender, 503 service_unavailable |
 | GET /v2/self/receivers | No body | 200 {items: ReceiverAssociation[]} |
 | PATCH /v2/self/pairings/{id} | alias string | 200 ReceiverAssociation with the updated own alias |
@@ -298,7 +299,9 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | GET /v1/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
 | GET /health | No body | 200 {status: ok}; unavailable service/database returns sanitized 503 |
 
-Send credential-bearing success responses with Cache-Control: no-store. Tokens are returned only to the authorized holder. Ordinary logout accepts a valid Sender self access credential in Authorization or its F in the refreshToken body field, including when M/U have expired; it does not require issuing new access tokens first. Supply exactly one credential source. switch_account requires M because it removes associations. If switching cleanup cannot be authorized or confirmed, the service returns the standard error rather than asserting remote cleanup. Refresh/logout response-loss and local generation handling remain as approved in section 3.
+Send credential-bearing success responses with `Cache-Control: no-store`. Return tokens only to the authorized holder. For ordinary logout, supply one credential. Send M or U as a bearer credential, or the current F in the `refreshToken` body field. A consumed F returns `401 credential_revoked` and leaves the family active. Ordinary logout preserves the registration, Pairings and Casdoor browser session.
+
+`switch_account` requires M. The Service revokes the Sender's family, removes its Pairings and cancels its unfinished Pairing Sessions and temporary issuance grants in one transaction. After receiving 204, clear the old identity and Pairing keys and start sign-in without a `senderId`. A lost response leaves remote cleanup unconfirmed.
 
 Unknown or purged message metadata returns 404 resource_not_found. The metadata query contains admitted Delivery records rather than an upload-request history; rejected-only input without an admitted Delivery does not create a queryable Delivery. A request's HTTP 207 response still reports every rejected input. Live processing is observable as processing in this GET only; unavailable storage or an unconfirmable result returns the standard 503. Resolve orphaned work as interrupted under the existing lifecycle.
 
@@ -570,7 +573,7 @@ S18-S20 code structure, static enforcement and persistence-evolution policy belo
 
 Sender login requires a client-supplied deviceName on both creation and restoration. Trim Unicode whitespace, require 1 to 64 Unicode characters, and persist the trimmed value. Invalid input reports 422 validation_failed without mutation. Same-Account restoration updates the name while preserving identity and Pairings; names may repeat and never establish authority. Renewal and owner-proof bodies are unchanged.
 
-GET /v1/self/senders requires current Sender M and resolves the Account from that credential. Return all unrevoked registrations, including self and ordinary-logged-out Senders, ordered by createdAt descending and senderId ascending. Each item contains only senderId, deviceName, state (active), createdAt (RFC 3339 UTC) and revokedAt (null). No caller-selected Account, paging, filters or presence fields are supported. U, R, F and restricted Pairing credentials are rejected. Use the existing 401, 409 device_registration_revoked and 503 service_unavailable conventions.
+GET /v2/self/senders requires current Sender M and resolves the Account from that credential. Return all unrevoked registrations, including self and ordinary-logged-out Senders, ordered by createdAt descending and senderId ascending. Each item contains only senderId, deviceName, state (active), createdAt (RFC 3339 UTC) and revokedAt (null). No caller-selected Account, paging, filters or presence fields are supported. U, R, F and restricted Pairing credentials are rejected. Use the existing 401, 409 device_registration_revoked and 503 service_unavailable conventions.
 
 After successful reload for the same Account, absence of a selected Sender confirms revocation; a remaining target can be retried using the existing permanent-revocation endpoint with fresh owner proof. A failed list request establishes neither outcome.
 

@@ -745,115 +745,6 @@ paths:
       summary: Report sanitized service health
       tags:
         - system
-  /v1/auth/logout:
-    post:
-      description: "Revokes the current Sender's credential family, which is both access scopes and the renewal credential, without permanently closing its Device Registration; other installations and a family a fresh login replaced keep working. The default logout mode preserves the Sender's Pairings, and switch_account additionally removes only that Sender's own associations and cancels its unfinished reserved Pairing work in the same commit, because the next Account must not inherit them. Switching removes associations, so only the management credential may request it, and the client clears its local identity and pairing keys itself before requesting a new registration. The Sender's own authority for this operation is exactly one source: its management or upload credential in the Authorization header, or its renewal credential in the refreshToken body field. Renewing access first is never required, so a renewal credential authorizes logout while the access credentials have expired. A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked in either mode, before credential expiry, scope or revocation. An ordinary logout request offering both sources is rejected as 422 validation_failed, as was one without a usable source: an absent credential reports 401 credential_missing, an unknown or wrongly scoped one 401 credential_invalid, an expired one 401 credential_expired, and a credential an earlier logout or a fresh login revoked 401 credential_revoked. A switch_account request is decided by the management credential in its Authorization header alone, so a renewal credential in the body adds nothing to it, and one without that header credential reports 401 credential_missing, an unknown, wrongly scoped or already replaced one 401 credential_invalid, an expired one 401 credential_expired, and one whose registration an owner permanently closed 409 device_registration_revoked. Ending this Sender's access never reaches back into work already admitted: a live delivery connection and a Delivery the service already accepted keep the authorization they were admitted with until they end, while every new request validates the current credentials again. A request that never reached the service revokes nothing, and the client stops forwarding locally at once without claiming remote sign-out it did not receive. This response carries no credential and is never cacheable."
-      operationId: PostAuthLogout
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/LogoutRequest"
-      responses:
-        "204":
-          description: No Content
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Request
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unauthorized
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Internal Server Error
-        "503":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Service Unavailable
-      security: []
-      summary: Revoke the Sender's service access
-      tags:
-        - identity
-  /v1/auth/refresh:
-    post:
-      description: Rotates the Sender's userSession, uploader and refresh credentials through one operation ID and its attempt number. The client persists that operation ID with the current bundle before it sends it, keeps one single-flight renewal at a time, stores a returned bundle atomically in secure storage, and discards a response that belongs to an inactive local login or logout generation. Attempt 0 is the original request and attempt 1 its one permitted retransmission of an uncertain outcome; either can commit first, and the service never replays a lost response. A recorded attempt equal to or higher than the submitted one reports 409 operation_superseded without issuing or revoking anything. A higher attempt of the recorded operation recovers one lost response only while the consumed token is that operation's recorded predecessor, inside a 30-second overlap and before that token's original expiry, and receives a freshly minted bundle. A higher attempt that presents a credential no operation has consumed is not that operation's retransmission and reports 409 operation_mismatch without issuing or revoking anything. Any other use of a consumed token reports 401 refresh_reuse_detected and revokes only that Sender's family, so unknown or expired tokens never revoke anything. A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked before credential expiry, scope or revocation; a revoked credential of an active registration still reports 401 credential_revoked. Existing userSession and uploader tokens keep their original expiry during ordinary rotation. Raw credentials appear only in this response, which is never cacheable.
-      operationId: PostAuthRefresh
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RefreshRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RefreshBundle"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Request
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unauthorized
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Internal Server Error
-        "503":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Service Unavailable
-      security: []
-      summary: Rotate the Sender credential bundle
-      tags:
-        - identity
   /v1/devices/{id}/revoke:
     post:
       description: "Permanently closes one Sender or Receiver registration that belongs to the Account the fresh WeChat or QQ proof verifies, and answers 204. Exactly one of wechatCode or qqCode must be present; sending both is rejected. Every credential of the named device is invalidated, so nothing it still holds authorizes anything afterwards. For a Sender registration, its unfinished reserved Pairing work is canceled and only its own associations are removed, in one commit: the Receiver's credential, its delivery connection and every other Sender's association survive, including with a Receiver the revoked Sender shared, and a later login presenting the closed registration ID is refused with 409 device_registration_revoked for as long as the registration is retained. For a Receiver registration, its credential generation, the issuance and recovery grants it could still redeem, its delivery connection and every Pairing that forwards to it are invalidated in the same commit: a committed delivery connection receives device_revoked and then closes with 1008 policy_violation, a handshake still committing is refused before its upgrade, that Receiver's associations are removed for every Sender that owned one, and every other Receiver keeps its registration, its credential, its Pairings and its connection, including a Receiver the same Account owns. Revoking a registration never reaches back into work already admitted: a Delivery the service already accepted keeps the authorization it was admitted with, a revoked Sender's Receiver keeps the delivery connection it already held, and every new request validates the current credentials again. A revoked Receiver's own retained history, and the Delivery records of the Pairings it lost, are not deleted by the revocation. Ordinary logout and refresh-family reuse revocation never close a registration, so this is the only permanent outcome. The caller's own management credential authorizes the request, so only the Account that owns the registration can revoke it. Failures report 401 credential_missing for an absent management credential, 401 credential_invalid for an unknown or wrongly scoped one, 401 credential_expired for an expired one, 409 device_registration_revoked for one whose own registration an owner permanently closed, 401 wechat_authorization_invalid or qq_authorization_invalid for proof the provider refuses, 403 fresh_identity_required for proof of another Account, 404 resource_not_found for an unknown or foreign registration, 409 device_registration_revoked for an owned registration that is already permanently closed, 422 validation_failed for a body carrying no usable or conflicting fresh proof, 502 identity_provider_error, or 503 service_unavailable. This response carries no credential and is never cacheable."
@@ -1128,49 +1019,9 @@ paths:
       summary: Read the authenticated device's own Account
       tags:
         - identity
-  /v1/self/senders:
-    get:
-      description: Returns the complete list for the Account resolved from the current Sender management credential M, including the calling Sender and ordinary-logged-out registrations. Permanently revoked registrations are excluded. No Account selector, paging, search or filter parameters are supported. Ordered by createdAt descending, then senderId ascending. Active means unrevoked, not online, logged in or forwarding. U, R, F and restricted Pairing credentials do not authorize this operation. Failures report 401 for absent, unusable, wrongly scoped or expired M, 409 device_registration_revoked for a permanently closed acting Sender, and 503 service_unavailable for temporary storage failure. Listing makes no identity-provider call or credential, presence or revocation mutation. After a successful reload for the same Account, a missing selected Sender confirms revocation; a remaining target can be retried through POST /v1/devices/{id}/revoke with M and fresh matching owner proof. A failed list request establishes neither outcome.
-      operationId: GetSelfSenders
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SenderList"
-          description: OK
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unauthorized
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Conflict
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Internal Server Error
-        "503":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Service Unavailable
-      security:
-        - bearerAuth: []
-      summary: List the Account's unrevoked Sender registrations
-      tags:
-        - identity
   /v2/auth/login/complete:
     post:
-      description: Verifies a signed Casdoor ID token and confirms active status in the configured Organization. Consumes the context and issues credentials atomically. Omit senderId to register a new Sender. An owned active Sender keeps its registration and Pairings and gets a replacement credential family. Start a new login if the response is lost. The response is never cacheable.
+      description: Verifies a signed Casdoor ID token and confirms active status in the configured Organization. Consumes the context and issues credentials atomically. Omit senderId to register a new Sender. Restoring an owned active Sender saves the validated name, preserves Pairings and replaces the credential family. An unknown or foreign Sender ID returns 404 resource_not_found. An owned, permanently closed Sender returns 409 device_registration_revoked. Start a new login if the response is lost. The response is never cacheable.
       operationId: PostAuthLoginComplete
       requestBody:
         content:
@@ -1256,6 +1107,115 @@ paths:
           description: Service Unavailable
       security: []
       summary: Start Sender browser sign-in
+      tags:
+        - identity
+  /v2/auth/logout:
+    post:
+      description: "Revokes the current Sender's credential family, which is both access scopes and the renewal credential, without permanently closing its Device Registration; other installations and a family a fresh login replaced keep working. Ordinary logout preserves the Sender's Pairings and the Casdoor browser session. With switch_account, the Service removes only this Sender's Pairings and cancels its unfinished Pairing Sessions and temporary credential grants in the same commit as credential revocation. Switching requires M. After a confirmed 204, clear the old identity and Pairing keys and start sign-in without the old senderId. The Sender's own authority for this operation is exactly one source: its management or upload credential in the Authorization header, or its renewal credential in the refreshToken body field. A current renewal credential authorizes logout after the access credentials expire. A consumed refresh credential returns 401 credential_revoked and leaves the family active. A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked in either mode, before credential expiry, scope or revocation. Ordinary logout rejects two sources with 422 validation_failed. An absent credential reports 401 credential_missing, an unknown or wrongly scoped one 401 credential_invalid, an expired one 401 credential_expired, and a credential revoked by an earlier logout or fresh login 401 credential_revoked. For switch_account, only the Authorization header supplies authority. An absent credential reports 401 credential_missing, an unknown, wrongly scoped or already replaced one 401 credential_invalid, and an expired one 401 credential_expired. Ending this Sender's access never reaches back into work already admitted: a live delivery connection and a Delivery the service already accepted keep the authorization they were admitted with until they end, while every new request validates the current credentials again. A request that never reached the service revokes nothing, and the client stops forwarding locally at once without claiming remote sign-out it did not receive. This response carries no credential and is never cacheable."
+      operationId: PostAuthLogout
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security: []
+      summary: Revoke the Sender's service access
+      tags:
+        - identity
+  /v2/auth/refresh:
+    post:
+      description: Rotates the Sender's userSession, uploader and refresh credentials through one operation ID and its attempt number. Renewal uses local Service credentials and does not contact Casdoor. Each successful rotation extends F to seven days from issuance. The client persists that operation ID with the current bundle before it sends it, keeps one single-flight renewal at a time, stores a returned bundle atomically in secure storage, and discards a response that belongs to an inactive local login or logout generation. Attempt 0 is the original request and attempt 1 its one permitted retransmission of an uncertain outcome; either can commit first, and the service never replays a lost response. A recorded attempt equal to or higher than the submitted one reports 409 operation_superseded without issuing or revoking anything. A higher attempt can recover a lost response within 30 seconds and before the predecessor expires. Recovery requires that operation's predecessor and a successor that is still the family's current F. Recovery issues a fresh bundle and retires the first successor F. A higher attempt that presents a credential no operation has consumed is not that operation's retransmission and reports 409 operation_mismatch without issuing or revoking anything. Other unexpired reuses of a consumed predecessor report 401 refresh_reuse_detected and revoke only that Sender's family. A retired successor reports 401 credential_revoked. Unknown or expired tokens never revoke anything. A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked before credential expiry, scope or revocation; a revoked credential of an active registration still reports 401 credential_revoked. Existing userSession and uploader tokens keep their original expiry during ordinary rotation. Raw credentials appear only in this response, which is never cacheable.
+      operationId: PostAuthRefresh
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshBundle"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security: []
+      summary: Rotate the Sender credential bundle
       tags:
         - identity
   /v2/pairing-sessions:
@@ -1762,6 +1722,46 @@ paths:
       summary: List the Sender's own Receiver associations
       tags:
         - pairing
+  /v2/self/senders:
+    get:
+      description: Returns the complete list for the Account resolved from the current Sender management credential M, including the calling Sender and ordinary-logged-out registrations. Permanently revoked registrations are excluded. No Account selector, paging, search or filter parameters are supported. Ordered by createdAt descending, then senderId ascending. Active means unrevoked, not online, logged in or forwarding. U, R, F and restricted Pairing credentials do not authorize this operation. Failures report 401 for absent, unusable, wrongly scoped or expired M, 409 device_registration_revoked for a permanently closed acting Sender, and 503 service_unavailable for temporary storage failure. Listing makes no identity-provider call or credential, presence or revocation mutation. After a successful reload for the same Account, a missing selected Sender confirms revocation; a remaining target can be retried through POST /v1/devices/{id}/revoke with M and fresh matching owner proof. A failed list request establishes neither outcome.
+      operationId: GetSelfSenders
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SenderList"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: List the Account's unrevoked Sender registrations
+      tags:
+        - identity
 servers:
   - description: The public origin supplied by the installation.
     url: https://{serviceHost}

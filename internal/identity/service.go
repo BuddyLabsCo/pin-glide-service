@@ -39,10 +39,19 @@ func NewService(pool *sql.DB, providers ...Provider) *Service {
 // scope. A retained credential identifies a permanently closed Sender before
 // its own expiry, scope or revocation is considered.
 func (s *Service) Authenticate(ctx context.Context, rawCredential string, scope Scope) (string, error) {
+	return authenticate(ctx, s.pool, rawCredential, scope)
+}
+
+// AuthenticateTx rechecks Sender authority inside a caller's transaction.
+func (s *Service) AuthenticateTx(ctx context.Context, tx *sql.Tx, rawCredential string, scope Scope) (string, error) {
+	return authenticate(ctx, tx, rawCredential, scope)
+}
+
+func authenticate(ctx context.Context, db qrm.Queryable, rawCredential string, scope Scope) (string, error) {
 	if rawCredential == "" {
 		return "", ErrCredentialMissing
 	}
-	credential, err := findCredential(ctx, s.pool, digest(rawCredential))
+	credential, err := findCredential(ctx, db, digest(rawCredential))
 	if err != nil {
 		if errors.Is(err, ErrCredentialInvalid) {
 			return "", err
@@ -53,7 +62,7 @@ func (s *Service) Authenticate(ctx context.Context, rawCredential string, scope 
 	// the identity itself, so it is decided before the credential's own
 	// lifecycle: the closure also revoked the family's rows, and a client that
 	// never learns the registration is gone would keep asking for it.
-	switch state, err := registrationState(ctx, s.pool, credential.SenderID); {
+	switch state, err := registrationState(ctx, db, credential.SenderID); {
 	case errors.Is(err, ErrCredentialInvalid):
 		return "", err
 	case err != nil:
@@ -96,7 +105,6 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := time.Now().UTC()
 	presented, err := findCredential(ctx, tx, digest(request.RefreshToken))
 	if err != nil {
 		return Bundle{}, err
@@ -117,6 +125,7 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	if err != nil {
 		return Bundle{}, err
 	}
+	now := time.Now().UTC()
 	if credential.RevokedAt != nil {
 		return Bundle{}, ErrCredentialRevoked
 	}
@@ -141,6 +150,11 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	if err != nil {
 		return Bundle{}, err
 	}
+	tokens, err := latestRefreshTokens(ctx, tx, credential)
+	if err != nil {
+		return Bundle{}, err
+	}
+	spent = spent || tokens[0].ID != credential.ID
 	// A higher attempt is a retransmission of the recorded operation only when
 	// it presents the credential that operation consumed. Any other credential
 	// has been consumed by nothing, so the attempt is rejected without
@@ -150,9 +164,16 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	}
 	// A consumed token is replayable only as the recovery of the one operation
 	// that may recover it; every other use revokes the family it belongs to.
-	recovering := recorded && recoverable(operation, credential, now)
+	recovering := recorded && len(tokens) == 2 && tokens[1].ID == credential.ID &&
+		tokens[0].RevokedAt == nil && tokens[0].IssuedAt.Equal(operation.CommittedAt) &&
+		recoverable(operation, credential, now)
 	if spent && !recovering {
 		return Bundle{}, revokeForReuse(ctx, tx, credential, now)
+	}
+	if recovering {
+		if err := retireRefreshToken(ctx, tx, tokens[0].ID, now); err != nil {
+			return Bundle{}, err
+		}
 	}
 
 	// The rotation continues the family: it issues fresh M/U/F and leaves the
@@ -226,7 +247,6 @@ func (s *Service) Logout(ctx context.Context, request LogoutRequest) (err error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := time.Now().UTC()
 	// The credential is read twice for the reason renewal reads it twice: the
 	// first read names the Sender to lock, and only the locked read states
 	// whether this credential still authorizes anything.
@@ -248,6 +268,7 @@ func (s *Service) Logout(ctx context.Context, request LogoutRequest) (err error)
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
 	if credential.RevokedAt != nil {
 		return ErrCredentialRevoked
 	}
@@ -256,6 +277,19 @@ func (s *Service) Logout(ctx context.Context, request LogoutRequest) (err error)
 	}
 	if !slices.Contains(allowed, Scope(credential.Scope)) {
 		return ErrCredentialInvalid
+	}
+	if Scope(credential.Scope) == ScopeRefresh {
+		tokens, err := latestRefreshTokens(ctx, tx, credential)
+		if err != nil {
+			return err
+		}
+		spent, err := tokenConsumed(ctx, tx, credential.TokenDigest)
+		if err != nil {
+			return err
+		}
+		if spent || tokens[0].ID != credential.ID {
+			return ErrCredentialRevoked
+		}
 	}
 
 	if err := revokeSenderCredentials(ctx, tx, credential.SenderID, now); err != nil {

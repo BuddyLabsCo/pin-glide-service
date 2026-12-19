@@ -125,7 +125,7 @@ test('the HTTP peer can abandon a committed response so refresh recovery is exer
 
   const result = await peer.callDropped({
     method: 'POST',
-    path: '/v1/auth/refresh',
+    path: '/v2/auth/refresh',
     body: { refreshToken: 'secret', operationId: 'operation-1', attempt: 0 },
   });
   assert.equal(result.status, 200);

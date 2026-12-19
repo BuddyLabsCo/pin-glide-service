@@ -408,3 +408,24 @@ func dockerOutput(t *testing.T, args ...string) string {
 	}
 	return strings.TrimSpace(string(output))
 }
+
+// WaitForBlockedBackend follows a PostgreSQL lock dependency between requests.
+func WaitForBlockedBackend(t *testing.T, pool *sql.DB, blocker int) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		var pid int
+		err := pool.QueryRowContext(ctx, `
+SELECT pid FROM pg_stat_activity
+WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))
+LIMIT 1`, blocker).Scan(&pid)
+		if err == nil {
+			return pid
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("wait for backend blocked by %d: %v", blocker, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

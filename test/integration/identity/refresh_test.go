@@ -7,6 +7,7 @@ package identity_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,11 +21,11 @@ import (
 )
 
 // refreshPath is the implemented credential renewal operation.
-const refreshPath = "/v1/auth/refresh"
+const refreshPath = "/v2/auth/refresh"
 
 // refreshFixturePath is the accepted renewal contract, relative to this
 // package.
-const refreshFixturePath = "../../fixtures/contract/http/refresh_v1.json"
+const refreshFixturePath = "../../fixtures/contract/http/refresh_v2.json"
 
 // refreshFixture is the accepted contract of credential renewal. The composed
 // service and the published description are both checked against it, so a
@@ -225,6 +226,27 @@ func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 	if recovered.Refresh.Token == rotated.Refresh.Token {
 		t.Error("recovery replayed the lost bundle instead of minting a replacement")
 	}
+	refreshFails(t, environment, rotated.Refresh.Token, "operation-discarded", 0,
+		http.StatusUnauthorized, "credential_revoked")
+	for _, access := range []struct {
+		token  string
+		scope  identity.Scope
+		expiry time.Time
+	}{
+		{rotated.UserSession.Token, identity.ScopeUserSession, rotated.UserSession.ExpiresAt},
+		{rotated.Uploader.Token, identity.ScopeUploader, rotated.Uploader.ExpiresAt},
+	} {
+		authorizes(t, environment, access.token, access.scope)
+		var storedExpiry time.Time
+		if err := environment.pool.QueryRowContext(t.Context(),
+			`SELECT expires_at FROM pin_glide.identity_credentials WHERE token_digest = $1`,
+			fmt.Sprintf("%x", sha256.Sum256([]byte(access.token)))).Scan(&storedExpiry); err != nil {
+			t.Fatal(err)
+		}
+		if delta := storedExpiry.Sub(access.expiry); delta <= -time.Microsecond || delta >= time.Microsecond {
+			t.Errorf("recovery changed %s expiry from %s to %s", access.scope, access.expiry, storedExpiry)
+		}
+	}
 
 	// The accepted replacement carries the family forward.
 	continued := refreshOK(t, environment, recovered.Refresh.Token, "operation-b", 0)
@@ -247,6 +269,18 @@ func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 		rotated.Refresh.Token, recovered.Refresh.Token, continued.Refresh.Token, slid.Refresh.Token); stored != 0 {
 		t.Errorf("%d credential rows contain a raw renewal credential", stored)
 	}
+}
+
+func TestRefreshRecoveryRejectsAPredecessorAfterAnotherRotation(t *testing.T) {
+	e := startLogin(t)
+	e.provider.Accept("code-old-predecessor", identity.Identity{AppID: "wx-app", OpenID: "old-predecessor"})
+	initial := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-old-predecessor"}`)
+	first := refreshOK(t, e, initial.Refresh.Token, "first", 0)
+	current := refreshOK(t, e, first.Refresh.Token, "second", 0)
+	refreshFails(t, e, initial.Refresh.Token, "first", 0, http.StatusConflict, "operation_superseded")
+	authorizes(t, e, current.UserSession.Token, identity.ScopeUserSession)
+	refreshFails(t, e, initial.Refresh.Token, "first", 1, http.StatusUnauthorized, "refresh_reuse_detected")
+	refreshFails(t, e, current.Refresh.Token, "third", 0, http.StatusUnauthorized, "credential_revoked")
 }
 
 // The attempt order of one operation decides the outcome: attempt 1 performs
@@ -401,19 +435,38 @@ func TestRefreshRejectsUnknownAndExpiredTokensWithoutRevoking(t *testing.T) {
 func TestRefreshRecoveryIsBoundedByOverlapAndParentExpiry(t *testing.T) {
 	environment := startLogin(t)
 	environment.provider.Accept("code-window", identity.Identity{AppID: "wx-app", OpenID: "openid-window"})
-	environment.provider.Accept("code-parent-expiry", identity.Identity{AppID: "wx-app", OpenID: "openid-parent-expiry"})
 	windowed := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
-	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-parent-expiry"}`)
+	inside := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
+	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
+
+	age := func(successor refreshResponse, elapsed time.Duration) {
+		t.Helper()
+		issuedAt := time.Now().UTC().Add(-elapsed)
+		environment.exec(t, `UPDATE pin_glide.identity_refresh_operations
+			SET committed_at = $3 WHERE sender_id = $1 AND operation_id = $2`,
+			successor.SenderID, successor.OperationID, issuedAt)
+		environment.exec(t, `UPDATE pin_glide.identity_credentials
+			SET issued_at = $2, expires_at = $2::timestamptz + (expires_at - issued_at)
+			WHERE token_digest = $1`, fmt.Sprintf("%x", sha256.Sum256([]byte(successor.Refresh.Token))), issuedAt)
+	}
+
+	first := refreshOK(t, environment, inside.Refresh.Token, "operation-inside-window", 0)
+	age(first, 29*time.Second)
+	recovered := refreshOK(t, environment, inside.Refresh.Token, "operation-inside-window", 1)
+	if recovered.Refresh.Token == first.Refresh.Token {
+		t.Fatal("the in-window retry did not issue a replacement refresh credential")
+	}
 
 	// Past the overlap the consumed token is genuine reuse of a spent token.
 	overlapped := refreshOK(t, environment, windowed.Refresh.Token, "operation-window", 0)
-	environment.exec(t, `UPDATE pin_glide.identity_refresh_operations
-		SET committed_at = now() - interval '31 seconds'
-		WHERE sender_id = $1 AND operation_id = $2`, windowed.SenderID, "operation-window")
+	age(overlapped, 31*time.Second)
 	refreshFails(t, environment, windowed.Refresh.Token, "operation-window", 1,
 		http.StatusUnauthorized, "refresh_reuse_detected")
 	refreshFails(t, environment, overlapped.Refresh.Token, "operation-after-window", 0,
 		http.StatusUnauthorized, "credential_revoked")
+	noAuthority(t, environment, overlapped.UserSession.Token, identity.ScopeUserSession)
+	noAuthority(t, environment, overlapped.Uploader.Token, identity.ScopeUploader)
+	refreshOK(t, environment, recovered.Refresh.Token, "operation-after-recovery", 0)
 
 	// A consumed token that has reached its own expiry is an expired
 	// credential instead, and it revokes nothing: the family keeps its

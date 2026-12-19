@@ -55,23 +55,29 @@ $$;
 `);
 }
 
-export function renderAgeRefreshOperationSQL(plan, label, operationID, seconds = 31) {
+export function renderAgeRefreshOperationSQL(plan, label, operationID, successorDigest, seconds = 31) {
   const sender = fixtureSender(plan, label);
   if (!Number.isInteger(seconds) || seconds <= 0) throw new Error('Refresh operation age must be a positive integer');
   return transaction({ senderIDs: [sender.id] }, `
-UPDATE pin_glide.identity_refresh_operations
-SET committed_at = now() - interval '${seconds} seconds'
-WHERE sender_id = ${escapeSQLString(sender.id)}
-  AND operation_id = ${escapeSQLString(operationID)};
 DO $$
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pin_glide.identity_refresh_operations
+    WITH aged_operation AS (
+        UPDATE pin_glide.identity_refresh_operations
+        SET committed_at = now() - interval '${seconds} seconds'
         WHERE sender_id = ${escapeSQLString(sender.id)}
           AND operation_id = ${escapeSQLString(operationID)}
-    ) THEN
-        RAISE EXCEPTION 'smoke fixture refresh operation is missing';
+        RETURNING sender_id, parent_digest, committed_at
+    )
+    UPDATE pin_glide.identity_credentials AS successor
+    SET issued_at = aged_operation.committed_at,
+        expires_at = aged_operation.committed_at + (successor.expires_at - successor.issued_at)
+    FROM aged_operation
+    WHERE successor.sender_id = aged_operation.sender_id
+      AND successor.scope = 'refresh'
+      AND successor.token_digest = ${escapeSQLString(successorDigest)}
+      AND successor.token_digest <> aged_operation.parent_digest;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'smoke fixture refresh operation or successor is missing';
     END IF;
 END
 $$;

@@ -1,6 +1,6 @@
 {
   "operationId": "PostAuthLogout",
-  "path": "/v1/auth/logout",
+  "path": "/v2/auth/logout",
   "method": "post",
   "request": {
     "schema": "LogoutRequest",

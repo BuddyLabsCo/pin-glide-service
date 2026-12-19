@@ -24,7 +24,7 @@ test('fixture authority proves scope and Account/Sender ownership through refres
   const authorizations = [];
   const http = {
     async call(request) {
-      if (request.path === '/v1/auth/refresh') {
+      if (request.path === '/v2/auth/refresh') {
         assert.equal(request.body.refreshToken, initialRefresh);
         return {
           status: 200,

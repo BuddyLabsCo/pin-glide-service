@@ -5,6 +5,7 @@ import path from 'node:path';
 import { runProcess } from '../support/commands.mjs';
 import { SmokeValidationError } from '../support/errors.mjs';
 import { repository } from './local.mjs';
+import { authPathsFromOpenAPI } from '../harness/scenario-contract.mjs';
 
 function versionParts(value) {
   if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(value)) {
@@ -190,6 +191,16 @@ export async function validatePublishedRelease({
   if (!/^[a-f0-9]{40}$/.test(commit || '')) {
     throw new SmokeValidationError(new Error('Release source commit must be a full Git SHA'));
   }
+  const contract = await run('gh', [
+    'release', 'download', metadata.tagName, '--repo', releaseRepo,
+    '--pattern', 'openapi.yaml', '--output', '-',
+  ], { cwd: root });
+  let authPaths;
+  try {
+    authPaths = authPathsFromOpenAPI(contract.stdout);
+  } catch (error) {
+    throw new SmokeValidationError(error);
+  }
   if (runContracts) {
     try {
       await run('bash', ['scripts/quality/check-contracts.sh'], { cwd: root, timeoutMs: 300_000 });
@@ -198,6 +209,7 @@ export async function validatePublishedRelease({
     }
   }
   return {
+    authPaths,
     sourceCommit: commit,
     checkedOutCommit: head,
     tag: metadata.tagName,

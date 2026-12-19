@@ -37,7 +37,7 @@ WHERE sender_id = $1 AND scope <> 'refresh'`, sender.SenderID, reference.AddDate
 	}
 
 	// The live renewal credential survived, so the family still rotates.
-	status, payload := environment.request(t, http.MethodPost, "/v1/auth/refresh",
+	status, payload := environment.request(t, http.MethodPost, "/v2/auth/refresh",
 		`{"refreshToken":"`+sender.Refresh.Token+
 			`","operationId":"live-operation","attempt":0}`, "")
 	if status != http.StatusOK {
