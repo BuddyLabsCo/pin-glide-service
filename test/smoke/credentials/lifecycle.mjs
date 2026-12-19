@@ -19,7 +19,7 @@ async function scopeAndExpiry(session) {
   await session.verifyUploader(initial.uploader.token);
   const wrongScopes = [
     await session.expectProblem(
-      { path: '/v2/self/receivers', token: initial.refresh.token },
+      { path: '/v1/self/receivers', token: initial.refresh.token },
       401,
       'credential_invalid',
     ),
@@ -29,7 +29,7 @@ async function scopeAndExpiry(session) {
       'credential_invalid',
     ),
     await session.expectProblem(
-      { path: '/v2/self/receivers', token: initial.uploader.token },
+      { path: '/v1/self/receivers', token: initial.uploader.token },
       401,
       'credential_invalid',
     ),
@@ -86,7 +86,7 @@ async function scopeAndExpiry(session) {
 
   await session.remote.sql(renderExpireAccessSQL(session.plan, 'scope'));
   const expiredManagement = await session.expectProblem(
-    { path: '/v2/self/receivers', token: rotated.userSession.token },
+    { path: '/v1/self/receivers', token: rotated.userSession.token },
     401,
     'credential_expired',
   );
@@ -169,7 +169,7 @@ export async function ordinaryLogout(session) {
 
   await session.remote.sql(renderExpireAccessSQL(session.plan, 'a1'));
   const expiredManagement = await session.expectProblem(
-    { path: '/v2/self/receivers', token: initial.user_session.token },
+    { path: '/v1/self/receivers', token: initial.user_session.token },
     401,
     'credential_expired',
   );
@@ -183,7 +183,7 @@ export async function ordinaryLogout(session) {
 
   const afterLogout = {
     management: await session.expectProblem(
-      { path: '/v2/self/receivers', token: initial.user_session.token },
+      { path: '/v1/self/receivers', token: initial.user_session.token },
       401,
       'credential_invalid',
     ),
@@ -293,7 +293,7 @@ export async function accountSwitch(session) {
   if (switched.cacheControl !== 'no-store') throw new Error('Account switch success was cacheable');
   const primaryRevoked = {
     management: await session.expectProblem(
-      { path: '/v2/self/receivers', token: switchedCredentials.user_session.token },
+      { path: '/v1/self/receivers', token: switchedCredentials.user_session.token },
       401,
       'credential_invalid',
     ),

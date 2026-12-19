@@ -58,7 +58,7 @@ func (s *receiverStub) AdmitReceiver(_ context.Context, credential string, _ tim
 // ConfirmReceiverConnection revalidates one generation under the stub's own
 // boundary. refuse stands in for a generation change that committed while the
 // upgrade was in flight.
-func (s *receiverStub) ConfirmReceiverConnection(_ context.Context, receiverID string, generation int64) error {
+func (s *receiverStub) ConfirmReceiverConnection(ctx context.Context, receiverID string, generation int64) error {
 	s.mutex.Lock()
 	entered, gate := s.entered, s.gate
 	s.mutex.Unlock()
@@ -70,7 +70,11 @@ func (s *receiverStub) ConfirmReceiverConnection(_ context.Context, receiverID s
 		}
 	}
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
 	s.mutex.Lock()
@@ -136,11 +140,7 @@ func newReceiverChannel(t *testing.T, receivers ReceiverAdmissions, presence *Pr
 		// The composed HTTP chain is what exposes the bearer credential, so the
 		// test supplies that one step rather than restating it in the socket.
 		ctx := observability.WithCredential(request.Context(), request.Header.Get(observability.CredentialHeader))
-		switch socket.Serve(writer, request.WithContext(ctx), func() {}) {
-		case nil:
-		case ErrReceiverAlreadyConnected:
-			writer.WriteHeader(http.StatusConflict)
-		default:
+		if err := socket.Serve(writer, request.WithContext(ctx), func() {}); err != nil {
 			writer.WriteHeader(http.StatusUnauthorized)
 		}
 	}))
@@ -317,13 +317,13 @@ func TestShutdownEndsAnUpgradeStillCommitting(t *testing.T) {
 		t.Fatal("the upgrade never reached its final commit")
 	}
 
-	duplicate, response, err := channel.dial("receiver-1:1")
-	if err == nil {
-		_ = duplicate.CloseNow()
-		t.Fatal("a second upgrade committed while the first held the reservation")
-	}
-	if response == nil || response.StatusCode != http.StatusConflict {
-		t.Errorf("duplicate upgrade = %v, want 409", response)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	ctx = observability.WithCredential(ctx, "Bearer receiver-1:1")
+	duplicate := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v2/receiver/events", nil)
+	duplicate.Header.Set("Sec-WebSocket-Protocol", protocol.Subprotocol)
+	if err := channel.socket.Serve(httptest.NewRecorder(), duplicate, func() {}); err != ErrReceiverAlreadyConnected {
+		t.Errorf("duplicate upgrade = %v, want %v", err, ErrReceiverAlreadyConnected)
 	}
 	if state := presence.State("receiver-1"); state.Online {
 		t.Errorf("a reserved upgrade published %+v, want offline", state)

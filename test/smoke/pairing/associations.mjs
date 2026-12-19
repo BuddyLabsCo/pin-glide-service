@@ -10,19 +10,19 @@ export async function manageAssociations(session, context) {
   const pair1 = session.sender('pair1');
 
   const uploaderScope = await session.expectProblem(
-    { path: '/v2/self/receivers', token: session.token('pair2', 'uploader') },
+    { path: '/v1/self/receivers', token: session.token('pair2', 'uploader') },
     401,
     'credential_invalid',
   );
   const receiverScope = await session.expectProblem(
-    { path: '/v2/self/receivers', token: receiverToken },
+    { path: '/v1/self/receivers', token: receiverToken },
     401,
     'credential_invalid',
   );
   const otherSenderRename = await session.expectProblem(
     {
       method: 'PATCH',
-      path: `/v2/self/pairings/${encodeURIComponent(first.pairingID)}`,
+      path: `/v1/self/pairings/${encodeURIComponent(first.pairingID)}`,
       token: session.token('pair2', 'user_session'),
       body: { alias: 'Taken' },
     },
@@ -32,7 +32,7 @@ export async function manageAssociations(session, context) {
   const foreignRename = await session.expectProblem(
     {
       method: 'PATCH',
-      path: `/v2/self/pairings/${encodeURIComponent(first.pairingID)}`,
+      path: `/v1/self/pairings/${encodeURIComponent(first.pairingID)}`,
       token: session.token('foreign', 'user_session'),
       body: { alias: 'Taken' },
     },
@@ -42,7 +42,7 @@ export async function manageAssociations(session, context) {
 
   const renamed = await session.request({
     method: 'PATCH',
-    path: `/v2/self/pairings/${encodeURIComponent(first.pairingID)}`,
+    path: `/v1/self/pairings/${encodeURIComponent(first.pairingID)}`,
     token: session.token('pair1', 'user_session'),
     body: { alias: 'Work phone' },
   });
@@ -57,7 +57,7 @@ export async function manageAssociations(session, context) {
   const otherSenderRemoval = await session.expectProblem(
     {
       method: 'DELETE',
-      path: `/v2/self/pairings/${encodeURIComponent(first.pairingID)}`,
+      path: `/v1/self/pairings/${encodeURIComponent(first.pairingID)}`,
       token: session.token('pair2', 'user_session'),
     },
     404,
@@ -65,7 +65,7 @@ export async function manageAssociations(session, context) {
   );
   const removed = await session.request({
     method: 'DELETE',
-    path: `/v2/self/pairings/${encodeURIComponent(first.pairingID)}`,
+    path: `/v1/self/pairings/${encodeURIComponent(first.pairingID)}`,
     token: session.token('pair1', 'user_session'),
   });
   if (removed.status !== 204) throw new Error(`Pairing removal returned ${removed.status}`);

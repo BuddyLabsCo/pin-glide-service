@@ -255,7 +255,7 @@ export async function openWebSocket({
   origin,
   path,
   token,
-  protocol = 'pin-glide.v2',
+  protocol = 'pin-glide.v1',
   answerPings = true,
   target = TARGET,
   timeoutMs = 5_000,
@@ -323,7 +323,7 @@ export async function openWebSocket({
       }
       if (protocol && response.headers['sec-websocket-protocol'] !== protocol) {
         socket.destroy();
-        return fail(new Error('WebSocket upgrade did not select pin-glide.v2'));
+        return fail(new Error('WebSocket upgrade did not select pin-glide.v1'));
       }
       settled = true;
       resolve(new WebSocketPeer(socket, head, { answerPings }));

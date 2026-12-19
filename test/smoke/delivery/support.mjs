@@ -96,7 +96,7 @@ export async function nextDelivery(socket, association, expected) {
 }
 
 export function sendReceipt(socket, frame) {
-  socket.sendJSON({ version: 2, type: 'receipt', senderId: frame.senderId, messageId: frame.messageId });
+  socket.sendJSON({ version: 1, type: 'receipt', senderId: frame.senderId, messageId: frame.messageId });
 }
 
 export async function metadata(session, label, message) {
@@ -156,7 +156,7 @@ export async function openReceiver(session, token) {
   let last;
   for (let attempt = 0; attempt < 20; attempt++) {
     try {
-      return await session.openSocket({ path: '/v2/receiver/events', token });
+      return await session.openSocket({ path: '/v1/receiver/events', token });
     } catch (error) {
       last = error;
       if (error?.status !== 409 || error?.code !== 'receiver_already_connected') throw error;

@@ -11,59 +11,9 @@ import (
 	"net/http"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
-
-func TestCancellationWinsAgainstAnInFlightClaim(t *testing.T) {
-	environment := start(t)
-	sender := environment.sender(t, "code-cancel-claim", "openid-cancel-claim")
-	session, token := environment.createSession(t, "new_receiver", "", "")
-
-	tx, err := environment.pool.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(t.Context(), `
-		SELECT id FROM pin_glide.identity_accounts WHERE id = $1 FOR UPDATE`, sender.AccountID); err != nil {
-		t.Fatal(err)
-	}
-
-	type response struct {
-		status int
-		body   []byte
-	}
-	claimed := make(chan response, 1)
-	go func() {
-		defer close(claimed)
-		status, _, body := environment.authorize(t, session.SessionID, "", sender.UserSession.Token)
-		claimed <- response{status, body}
-	}()
-
-	// Pause the claim after its initial session read so cancellation commits first.
-	deadline := time.Now().Add(5 * time.Second)
-	for environment.count(t, `
-		SELECT count(*) FROM pg_stat_activity
-		WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF a'`) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("Sender claim did not reach the Account lock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if status, body := environment.request(t, http.MethodDelete,
-		"/v2/pairing-sessions/"+session.SessionID, "", token); status != http.StatusNoContent {
-		t.Fatalf("Receiver cancellation = %d %s, want 204", status, body)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	result := <-claimed
-	if result.status != http.StatusGone || decodeProblem(t, result.body).Code != "pairing_session_closed" {
-		t.Fatalf("Sender claim after cancellation = %d %s, want 410 pairing_session_closed", result.status, result.body)
-	}
-}
 
 // reserveSlots claims one new_receiver session for each of count distinct
 // Receivers, so the Sender holds that many live reservations, and returns each

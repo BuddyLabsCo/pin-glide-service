@@ -84,6 +84,10 @@ func (s *PairingSocket) Serve(writer http.ResponseWriter, request *http.Request,
 	socket.SetReadLimit(maxFrameBytes)
 
 	connection := NewConnection(socket, participant.Session.ID, participant.Side, s.logger)
+	expiry := time.AfterFunc(time.Until(participant.Session.ExpiresAt), func() {
+		connection.Close(closePolicy)
+	})
+	defer expiry.Stop()
 	if s.recorder != nil {
 		defer func() {
 			code := int(connection.closeCode.Load())

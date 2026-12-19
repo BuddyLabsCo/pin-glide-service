@@ -44,7 +44,7 @@ WHERE pairings.sender_id = $1
           AND sessions.state IN (
             'awaiting_authorization', 'awaiting_confirmation', 'credential_ready'
           )
-          AND sessions.expires_at > now()
+          AND sessions.expires_at > $3
       )
     )
   )`
@@ -57,9 +57,9 @@ func lockSender(ctx context.Context, tx *sql.Tx, senderID string) error {
 
 // countOtherReceivers returns how many distinct Receivers the Sender holds
 // besides the one the caller is deciding for.
-func countOtherReceivers(ctx context.Context, tx *sql.Tx, senderID, receiverID string) (int, error) {
+func countOtherReceivers(ctx context.Context, tx *sql.Tx, senderID, receiverID string, at time.Time) (int, error) {
 	var count int
-	err := tx.QueryRowContext(ctx, capacitySQL, senderID, receiverID).Scan(&count)
+	err := tx.QueryRowContext(ctx, capacitySQL, senderID, receiverID, at).Scan(&count)
 	return count, err
 }
 
@@ -141,18 +141,12 @@ UPDATE pin_glide.pairing_pairings
 SET state = 'active', activated_at = COALESCE(activated_at, $2)
 WHERE id = $1 AND state = 'pending'`
 
-// activatePairing commits the reservation both clients confirmed, so it
-// becomes the Sender's current association with the Receiver. A reservation
-// that replaces an association retires exactly that association in the same
-// transaction and only while it is still the current one; a first association
+// activatePairing makes the confirmed reservation current under the Sender's
+// lock. A replacement retires the association it expects to replace in the
+// same transaction and only while it is still current. A first association
 // only activates while nothing else became current first. Everything else is a
 // stale replacement, which preserves the association that won.
 func activatePairing(ctx context.Context, tx *sql.Tx, session Session, activatedAt time.Time) error {
-	// The Sender's advisory lock serializes this commit with every claim and
-	// every other activation of the same Sender.
-	if err := lockSender(ctx, tx, session.AuthorizedSenderID); err != nil {
-		return err
-	}
 	reserved, err := lockedPairing(ctx, tx, session.PendingPairingID)
 	if err != nil {
 		return err

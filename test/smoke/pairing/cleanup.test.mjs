@@ -35,7 +35,7 @@ test('ordinary Pairing creates, claims, relays through both peers and redeems on
     http: {
       async call(request) {
         requests.push(request);
-        if (request.path === '/v2/pairing-sessions') {
+        if (request.path === '/v1/pairing-sessions') {
           return {
             status: 201,
             body: {
@@ -81,10 +81,10 @@ test('ordinary Pairing creates, claims, relays through both peers and redeems on
   const issued = await session.redeemReceiver(pairing);
   assert.equal(issued.receiverId, 'receiver-1');
   assert.equal(session.receivers.has('receiver-1'), true);
-  assert.equal(requests.find(request => request.path === '/v2/pairing-sessions').body.mode, 'new_receiver');
+  assert.equal(requests.find(request => request.path === '/v1/pairing-sessions').body.mode, 'new_receiver');
   const relay = requests.find(request => request.value?.type === 'pairing_relay');
   assert.equal(relay.side, 'receiver');
-  assert.equal(relay.value.version, 2);
+  assert.equal(relay.value.version, 1);
   let cleaned = false;
   session.cleanup = async () => {
     cleaned = true;

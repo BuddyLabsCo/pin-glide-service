@@ -15,7 +15,7 @@ export async function attachSecondSender(session, context) {
   const missingCredential = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/pairing-sessions',
+      path: '/v1/pairing-sessions',
       body: { mode: 'add_sender', receiverId: held.receiverID },
     },
     401,
@@ -24,7 +24,7 @@ export async function attachSecondSender(session, context) {
   const wrongTarget = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/pairing-sessions',
+      path: '/v1/pairing-sessions',
       token: receiverToken,
       body: { mode: 'add_sender', receiverId: other.receiverID },
     },
@@ -40,7 +40,7 @@ export async function attachSecondSender(session, context) {
   const foreignClaim = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v2/pairing-sessions/${encodeURIComponent(offered.sessionID)}/authorize`,
+      path: `/v1/pairing-sessions/${encodeURIComponent(offered.sessionID)}/authorize`,
       token: session.token('foreign', 'user_session'),
       body: {},
     },
@@ -60,7 +60,7 @@ export async function attachSecondSender(session, context) {
   const forbiddenIssue = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v2/pairing-sessions/${encodeURIComponent(offered.sessionID)}/receiver-token`,
+      path: `/v1/pairing-sessions/${encodeURIComponent(offered.sessionID)}/receiver-token`,
       token: offered.token,
       body: { operationId: session.newOperationID('add-sender-issue'), attempt: 0 },
     },

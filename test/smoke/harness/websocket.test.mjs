@@ -30,7 +30,7 @@ test('the WebSocket peer presents bearer authority and answers service pings', a
       'Upgrade: websocket',
       'Connection: Upgrade',
       `Sec-WebSocket-Accept: ${accept}`,
-      'Sec-WebSocket-Protocol: pin-glide.v2',
+      'Sec-WebSocket-Protocol: pin-glide.v1',
       '',
       '',
     ].join('\r\n'));
@@ -57,7 +57,7 @@ test('the WebSocket peer presents bearer authority and answers service pings', a
 
   const socket = await openWebSocket({
     origin,
-    path: '/v2/receiver/events',
+    path: '/v1/receiver/events',
     token: 'receiver-secret',
     target: localTarget,
   });
@@ -69,7 +69,7 @@ test('the WebSocket peer presents bearer authority and answers service pings', a
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   assert.equal(authorization, 'Bearer receiver-secret');
-  assert.equal(protocol, 'pin-glide.v2');
+  assert.equal(protocol, 'pin-glide.v1');
   assert.equal(pong, 'probe');
 });
 
@@ -85,7 +85,7 @@ test('the WebSocket peer can leave a service Ping unanswered', async t => {
       'Upgrade: websocket',
       'Connection: Upgrade',
       `Sec-WebSocket-Accept: ${accept}`,
-      'Sec-WebSocket-Protocol: pin-glide.v2',
+      'Sec-WebSocket-Protocol: pin-glide.v1',
       '',
       '',
     ].join('\r\n'));
@@ -101,7 +101,7 @@ test('the WebSocket peer can leave a service Ping unanswered', async t => {
 
   const socket = await openWebSocket({
     origin,
-    path: '/v2/receiver/events',
+    path: '/v1/receiver/events',
     token: 'receiver-secret',
     answerPings: false,
     target: { ...TARGET, wsOrigin: origin },

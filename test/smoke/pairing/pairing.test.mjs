@@ -25,7 +25,7 @@ test('new_receiver creation fixes the mode and target and returns B only to the 
   const session = sessionWith({
     async call(request) {
       requests.push(request);
-      if (request.path === '/v2/pairing-sessions') {
+      if (request.path === '/v1/pairing-sessions') {
         return {
           status: 201,
           body: {
@@ -41,7 +41,7 @@ test('new_receiver creation fixes the mode and target and returns B only to the 
           },
         };
       }
-      if (request.path === '/v2/pairing-sessions/session-1/authorize') {
+      if (request.path === '/v1/pairing-sessions/session-1/authorize') {
         return {
           status: 200,
           body: {

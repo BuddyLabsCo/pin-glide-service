@@ -85,11 +85,12 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		if err := lockActiveSenderAccount(ctx, tx, request.SenderID); err != nil {
 			return err
 		}
-		// Cancellation may have committed since the initial session read.
+		// The session may have closed or expired while the claim waited.
 		session, err := lockedSessionByID(ctx, tx, request.SessionID)
 		if err != nil {
 			return err
 		}
+		now = time.Now().UTC()
 		if err := checkClaim(session, request.SenderID, now); err != nil || session.AuthorizedSenderID != "" {
 			return err
 		}
@@ -99,7 +100,7 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 
 		switch session.Mode {
 		case ModeNewReceiver, ModeAddSender:
-			return s.authorizeAssociation(ctx, tx, session, request, now)
+			return s.authorizeAssociation(ctx, tx, session, request)
 		case ModeRecoverReceiver:
 			return s.authorizeRecovery(ctx, tx, session, request, proof)
 		default:
@@ -230,7 +231,7 @@ func (s *Service) Resolve(ctx context.Context, token string, now time.Time) (Res
 // replacement reserves its own Pairing ID next to the association it intends
 // to retire, so the working association keeps forwarding until both clients
 // confirm the replacement.
-func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest, now time.Time) error {
+func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest) error {
 	// The lock serializes this Sender's capacity decisions, so two concurrent
 	// claims cannot both see a free slot, and no claim interleaves with a
 	// replacement committing its activation.
@@ -245,13 +246,6 @@ func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session 
 		}
 	}
 
-	reserved := reservation{
-		pairingID:  newValue(),
-		senderID:   request.SenderID,
-		receiverID: session.ReceiverID,
-		alias:      request.Alias,
-		createdAt:  now,
-	}
 	// Re-pairing a Receiver the Sender already holds replaces that association
 	// without needing a free slot of its own, and inherits the Sender's own
 	// alias unless this claim supplies a replacement. A Receiver the Sender
@@ -261,8 +255,19 @@ func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session 
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	if session.Expired(now) {
+		return ErrSessionExpired
+	}
+	reserved := reservation{
+		pairingID:  newValue(),
+		senderID:   request.SenderID,
+		receiverID: session.ReceiverID,
+		alias:      request.Alias,
+		createdAt:  now,
+	}
 	if current.ID == "" {
-		held, err := countOtherReceivers(ctx, tx, request.SenderID, session.ReceiverID)
+		held, err := countOtherReceivers(ctx, tx, request.SenderID, session.ReceiverID, now)
 		if err != nil {
 			return err
 		}

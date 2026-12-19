@@ -227,8 +227,8 @@ export async function scenarioOutcomes(session, context) {
       receiverID: live.receiverID,
       status: 'processing',
     }]);
-    socket.sendJSON({ version: 2, type: 'receipt', senderId: 'another-sender', messageId: message });
-    socket.sendJSON({ version: 2, type: 'receipt', senderId: live.senderID, messageId: `${message}-wrong` });
+    socket.sendJSON({ version: 1, type: 'receipt', senderId: 'another-sender', messageId: message });
+    socket.sendJSON({ version: 1, type: 'receipt', senderId: live.senderID, messageId: `${message}-wrong` });
     // A Receipt from another authenticated Receiver naming this Sender and
     // Message must not acknowledge this connection's Delivery.
     sendReceipt(unrelated, { senderId: live.senderID, messageId: message });
@@ -252,8 +252,8 @@ export async function scenarioOutcomes(session, context) {
     await unrelated?.close();
   }
   const corruptPayloads = [
-    { label: 'missing-correlation', json: { version: 2, type: 'receipt' } },
-    { label: 'unparseable-json', raw: '{"version":2,"type":"receipt"' },
+    { label: 'missing-correlation', json: { version: 1, type: 'receipt' } },
+    { label: 'unparseable-json', raw: '{"version":1,"type":"receipt"' },
   ];
   const corruptCloses = [];
   for (const payload of corruptPayloads) {
@@ -308,7 +308,7 @@ export async function scenarioRetainedLookup(session, context) {
     // Pairing is removed, the same entry is rejected on its current authority.
     const removed = await session.request({
       method: 'DELETE',
-      path: `/v2/self/pairings/${encodeURIComponent(target.pairingID)}`,
+      path: `/v1/self/pairings/${encodeURIComponent(target.pairingID)}`,
       token: session.token('pair2', 'user_session'),
     });
     if (removed.status !== 204) throw new Error(`Association removal returned ${removed.status}`);

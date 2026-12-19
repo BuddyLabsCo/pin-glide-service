@@ -12,7 +12,7 @@ export async function preExistingRevokedFamily(session) {
   session.addSecret(sender.credentials.map(item => item.token));
 
   const priorManagement = await session.expectProblem(
-    { path: '/v2/self/receivers', token: prior.user_session.token },
+    { path: '/v1/self/receivers', token: prior.user_session.token },
     401,
     'credential_invalid',
   );
@@ -66,7 +66,7 @@ export async function permanentAndFailureOutcomes(session) {
   await session.remote.sql(renderRevokeSenderRegistrationSQL(session.plan, 'permanent'));
   const permanent = {
     management: await session.expectProblem(
-      { path: '/v2/self/receivers', token: session.token('permanent', 'user_session') },
+      { path: '/v1/self/receivers', token: session.token('permanent', 'user_session') },
       409,
       'device_registration_revoked',
     ),
@@ -110,7 +110,7 @@ export async function permanentAndFailureOutcomes(session) {
     ),
   };
   const invalid = await session.expectProblem(
-    { path: '/v2/self/receivers', token: 'credential-that-was-never-issued' },
+    { path: '/v1/self/receivers', token: 'credential-that-was-never-issued' },
     401,
     'credential_invalid',
   );

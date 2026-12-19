@@ -171,7 +171,7 @@ func registerComplete(api huma.API, handlers Handlers) {
 			Token:              token,
 			KeyConfirmation:    domain.KeyConfirmation(input.Body.KeyConfirmation),
 			RetainedPairingIDs: input.Body.RetainedPairingIDs,
-		}, time.Now().UTC())
+		})
 		if err != nil {
 			return nil, err
 		}

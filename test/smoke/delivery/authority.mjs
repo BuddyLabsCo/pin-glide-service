@@ -28,7 +28,7 @@ export async function scenarioAuthority(session, context) {
     const frame = await nextDelivery(socket, live, { messageId: message, item: acceptedItem });
     const removed = await session.request({
       method: 'DELETE',
-      path: `/v2/self/pairings/${encodeURIComponent(live.pairingID)}`,
+      path: `/v1/self/pairings/${encodeURIComponent(live.pairingID)}`,
       token: session.token('a2', 'user_session'),
     });
     if (removed.status !== 204) throw new Error(`Association removal returned ${removed.status}`);

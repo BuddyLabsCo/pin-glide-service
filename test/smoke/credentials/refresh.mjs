@@ -184,7 +184,7 @@ export async function reuseIsolation(session) {
   );
   const reusedFamily = {
     management: await session.expectProblem(
-      { path: '/v2/self/receivers', token: rotated.userSession.token },
+      { path: '/v1/self/receivers', token: rotated.userSession.token },
       401,
       'credential_invalid',
     ),
@@ -316,7 +316,7 @@ export async function refreshLogoutRace(session) {
 
   const revoked = {
     management: await session.expectProblem(
-      { path: '/v2/self/receivers', token: initial.user_session.token },
+      { path: '/v1/self/receivers', token: initial.user_session.token },
       401,
       'credential_invalid',
     ),
@@ -336,7 +336,7 @@ export async function refreshLogoutRace(session) {
   };
   if (current) {
     revoked.rotatedManagement = await session.expectProblem(
-      { path: '/v2/self/receivers', token: current.userSession.token },
+      { path: '/v1/self/receivers', token: current.userSession.token },
       401,
       'credential_invalid',
     );

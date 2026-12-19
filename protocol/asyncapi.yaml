@@ -56,8 +56,9 @@ channels:
       protocol errors rather than relay traffic, so the service closes with
       1002. Invalid text encoding closes with 1007, a session that may no longer
       relay closes with 1008, a normal close uses 1000, server shutdown uses
-      1001 and an unexpected server failure uses 1011. Close reasons carry a
-      short machine code and never secret data.
+      1001 and an unexpected server failure uses 1011. The absolute Pairing
+      Session deadline closes even an idle channel with 1008. Close reasons
+      carry a short machine code and never secret data.
 
       Once both authenticated reports have activated the session's Pairing, the
       channel no longer relays: a new_receiver session tells only its Receiver

@@ -155,7 +155,7 @@ async function scenarioBatchBudget(session, context) {
 
 async function scenarioUncertainty(session, context) {
   const live = liveTarget(session, context);
-  const socket = await session.openSocket({ path: '/v2/receiver/events', token: live.receiverToken });
+  const socket = await session.openSocket({ path: '/v1/receiver/events', token: live.receiverToken });
   const disconnectedMessage = messageID(session, 'disconnected');
   let abandoned;
   try {
@@ -194,7 +194,7 @@ async function scenarioUncertainty(session, context) {
 
 async function scenarioRestart(session, context) {
   const live = liveTarget(session, context);
-  const socket = await session.openSocket({ path: '/v2/receiver/events', token: live.receiverToken });
+  const socket = await session.openSocket({ path: '/v1/receiver/events', token: live.receiverToken });
   const abandonedMessage = messageID(session, 'restart-abandoned');
   const interruptedMessage = messageID(session, 'restart-interrupted');
   let abandoned;
@@ -253,7 +253,7 @@ async function scenarioRestart(session, context) {
 
 async function scenarioPostgresOutage(session, context) {
   const live = liveTarget(session, context);
-  const socket = await session.openSocket({ path: '/v2/receiver/events', token: live.receiverToken });
+  const socket = await session.openSocket({ path: '/v1/receiver/events', token: live.receiverToken });
   const message = messageID(session, 'postgres-outage');
   let stopped = false;
   try {

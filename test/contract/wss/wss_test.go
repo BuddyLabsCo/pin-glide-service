@@ -260,7 +260,7 @@ func TestPublishedWSSDescriptionCarriesTheAdoptedV2Inventory(t *testing.T) {
 // message type a released client does not know is a protocol error, so a new
 // service-initiated message needs a new negotiated version rather than
 // appearing on this one.
-func TestPublishedWSSDescriptionCarriesNothingBeyondTheAdoptedV1Inventory(t *testing.T) {
+func TestPublishedWSSDescriptionCarriesNothingBeyondTheAdoptedV2Inventory(t *testing.T) {
 	definitions, err := os.ReadFile(definitionsPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", definitionsPath, err)

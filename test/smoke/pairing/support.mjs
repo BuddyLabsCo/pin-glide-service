@@ -32,7 +32,7 @@ export async function runPairingScenario(session, name, exercised, callback) {
 }
 
 export function sessionPath(pairing) {
-  return `/v2/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/events`;
+  return `/v1/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/events`;
 }
 
 export function opaqueRelayPayload(kind, seed) {
@@ -157,7 +157,7 @@ export async function drainPairingUntilClosed(socket) {
 }
 
 export function openDelivery(session, receiverToken) {
-  return session.openSocket({ path: '/v2/receiver/events', token: receiverToken });
+  return session.openSocket({ path: '/v1/receiver/events', token: receiverToken });
 }
 
 export async function associationRow(session, pairingID) {
