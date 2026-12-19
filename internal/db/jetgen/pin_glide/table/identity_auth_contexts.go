@@ -18,14 +18,16 @@ type identityAuthContextsTable struct {
 	postgres.Table
 
 	// Columns
-	ID          postgres.ColumnString     // Opaque Service-issued context identifier returned to the Sender.
-	NonceDigest postgres.ColumnString     // Digest of the nonce expected in the verified identity proof.
-	Purpose     postgres.ColumnString     // Operation that may consume this proof context.
-	ExpiresAt   postgres.ColumnTimestampz // Deadline for using this proof context.
-	ConsumedAt  postgres.ColumnTimestampz // Time the proof was consumed, or null while it remains unused.
-	AccountID   postgres.ColumnString     // Account bound to an owner action.
-	SenderID    postgres.ColumnString     // Acting Sender bound to an owner action.
-	DeviceID    postgres.ColumnString     // Exact Device Registration targeted by revocation.
+	ID               postgres.ColumnString     // Opaque Service-issued context identifier returned to the Sender.
+	NonceDigest      postgres.ColumnString     // Digest of the nonce expected in the verified identity proof.
+	Purpose          postgres.ColumnString     // Operation that may consume this proof context.
+	ExpiresAt        postgres.ColumnTimestampz // Deadline for using this proof context.
+	ConsumedAt       postgres.ColumnTimestampz // Time the proof was consumed, or null while it remains unused.
+	AccountID        postgres.ColumnString     // Account bound to an owner action.
+	SenderID         postgres.ColumnString     // Acting Sender bound to an owner action.
+	DeviceID         postgres.ColumnString     // Exact Device Registration targeted by the owner action.
+	PairingSessionID postgres.ColumnString     // Exact Pairing Session authorized by a Receiver recovery.
+	IssuedAt         postgres.ColumnTimestampz // Creation time of a recovery challenge.
 
 	AllColumns     postgres.ColumnList
 	MutableColumns postgres.ColumnList
@@ -67,31 +69,35 @@ func newIdentityAuthContextsTable(schemaName, tableName, alias string) *Identity
 
 func newIdentityAuthContextsTableImpl(schemaName, tableName, alias string) identityAuthContextsTable {
 	var (
-		IDColumn          = postgres.StringColumn("id")
-		NonceDigestColumn = postgres.StringColumn("nonce_digest")
-		PurposeColumn     = postgres.StringColumn("purpose")
-		ExpiresAtColumn   = postgres.TimestampzColumn("expires_at")
-		ConsumedAtColumn  = postgres.TimestampzColumn("consumed_at")
-		AccountIDColumn   = postgres.StringColumn("account_id")
-		SenderIDColumn    = postgres.StringColumn("sender_id")
-		DeviceIDColumn    = postgres.StringColumn("device_id")
-		allColumns        = postgres.ColumnList{IDColumn, NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn, AccountIDColumn, SenderIDColumn, DeviceIDColumn}
-		mutableColumns    = postgres.ColumnList{NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn, AccountIDColumn, SenderIDColumn, DeviceIDColumn}
-		defaultColumns    = postgres.ColumnList{}
+		IDColumn               = postgres.StringColumn("id")
+		NonceDigestColumn      = postgres.StringColumn("nonce_digest")
+		PurposeColumn          = postgres.StringColumn("purpose")
+		ExpiresAtColumn        = postgres.TimestampzColumn("expires_at")
+		ConsumedAtColumn       = postgres.TimestampzColumn("consumed_at")
+		AccountIDColumn        = postgres.StringColumn("account_id")
+		SenderIDColumn         = postgres.StringColumn("sender_id")
+		DeviceIDColumn         = postgres.StringColumn("device_id")
+		PairingSessionIDColumn = postgres.StringColumn("pairing_session_id")
+		IssuedAtColumn         = postgres.TimestampzColumn("issued_at")
+		allColumns             = postgres.ColumnList{IDColumn, NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn, AccountIDColumn, SenderIDColumn, DeviceIDColumn, PairingSessionIDColumn, IssuedAtColumn}
+		mutableColumns         = postgres.ColumnList{NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn, AccountIDColumn, SenderIDColumn, DeviceIDColumn, PairingSessionIDColumn, IssuedAtColumn}
+		defaultColumns         = postgres.ColumnList{}
 	)
 
 	return identityAuthContextsTable{
 		Table: postgres.NewTable(schemaName, tableName, alias, allColumns...),
 
 		//Columns
-		ID:          IDColumn,
-		NonceDigest: NonceDigestColumn,
-		Purpose:     PurposeColumn,
-		ExpiresAt:   ExpiresAtColumn,
-		ConsumedAt:  ConsumedAtColumn,
-		AccountID:   AccountIDColumn,
-		SenderID:    SenderIDColumn,
-		DeviceID:    DeviceIDColumn,
+		ID:               IDColumn,
+		NonceDigest:      NonceDigestColumn,
+		Purpose:          PurposeColumn,
+		ExpiresAt:        ExpiresAtColumn,
+		ConsumedAt:       ConsumedAtColumn,
+		AccountID:        AccountIDColumn,
+		SenderID:         SenderIDColumn,
+		DeviceID:         DeviceIDColumn,
+		PairingSessionID: PairingSessionIDColumn,
+		IssuedAt:         IssuedAtColumn,
 
 		AllColumns:     allColumns,
 		MutableColumns: mutableColumns,

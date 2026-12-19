@@ -22,7 +22,6 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
@@ -38,11 +37,8 @@ const (
 	ciphertextCanary = "ciphertext-canary-Zm9vYmFyYmF6"
 	refreshCanary    = "refresh-canary-token-MFRB"
 	providerCanary   = "provider-canary-secret-token"
-	wechatCodeCanary = "wechat-code-canary-9f2b"
-	qqCodeCanary     = "qq-code-canary-8e4c"
-	// canaryCode is the authorization the fake provider fails, so this test
-	// exercises a provider outage rather than a rejected code.
-	canaryCode = "wechat-code-provider-failure"
+	// The invalid ID token must never appear in request diagnostics.
+	canaryCode = "casdoor-proof-canary-9f2b"
 )
 
 // relayedCanary is the padded-Base64 handshake bytes a pairing_relay frame
@@ -146,7 +142,7 @@ type problem struct {
 func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
 	var issued bundle
-	harness.SignIn(t, e.service, e.casdoor, identity.Identity{OpenID: openID}, nil, &issued)
+	harness.SignIn(t, e.service, e.casdoor, openID, nil, &issued)
 	return issued
 }
 
@@ -271,8 +267,7 @@ func refuseSecrets(t *testing.T, where, stored string) {
 	t.Helper()
 
 	for name, secret := range map[string]string{
-		"authorization code": wechatCodeCanary,
-		"QQ authorization":   qqCodeCanary,
+		"invalid ID token":   canaryCode,
 		"provider secret":    providerCanary,
 		"OTP":                otpCanary,
 		"SMS text":           smsCanary,

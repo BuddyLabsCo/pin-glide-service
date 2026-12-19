@@ -16,14 +16,11 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/bailian"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/qq"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api/wss"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/config"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 )
 
@@ -83,12 +80,8 @@ func run(exportOpenAPI, exportAsyncAPI bool) error {
 
 	discovery := casdoor.NewDiscovery(configuration.CasdoorIssuer, configuration.CasdoorOrganization, configuration.CasdoorClientID, nil)
 	return api.Serve(ctx, listener, api.Dependencies{
-		Database: pool,
-		Logger:   logger,
-		IdentityProviders: []identity.Provider{
-			wechat.New(configuration.WeChatAppID, configuration.WeChatAppSecret),
-			qq.New(configuration.QQAppID, configuration.QQAppKey),
-		},
+		Database:       pool,
+		Logger:         logger,
 		LoginDiscovery: discovery,
 		LoginVerifier:  casdoor.NewLoginVerifier(discovery, casdoor.ClientSecretPath),
 		CasdoorWebhook: casdoor.NewWebhookSource(discovery, casdoor.WebhookSecretPath),

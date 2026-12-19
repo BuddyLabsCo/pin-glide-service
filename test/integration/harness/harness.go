@@ -12,7 +12,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,8 +28,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api/wss"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -215,41 +212,6 @@ type Service struct {
 	diagnostics *observability.Diagnostics
 	stopErr     error
 	stopped     bool
-}
-
-// StartService composes the service against databaseURL, starts it on a real
-// listener and returns once health answers. Tests cannot select a shared or
-// production database or origin: the harness only starts disposable loopback
-// databases and binds one loopback port. provider and mint are the faked
-// external identity-provider and Bailian boundaries of that service; a test
-// that does not exercise one of them passes nil.
-func StartService(t *testing.T, databaseURL string, provider identity.Provider, mint model.Provider) *Service {
-	t.Helper()
-	return StartServiceLogging(t, databaseURL, provider, mint, observability.NewLogger(os.Stderr, "integration"))
-}
-
-// StartServiceLogging composes the service like StartService with the supplied
-// logger, so a test can assert what reaches service diagnostics.
-func StartServiceLogging(t *testing.T, databaseURL string, provider identity.Provider, mint model.Provider, logger *slog.Logger) *Service {
-	t.Helper()
-	return StartProvidersLogging(t, databaseURL, []identity.Provider{provider}, mint, logger)
-}
-
-// StartProviders composes the service with multiple identity-provider fakes.
-func StartProviders(t *testing.T, databaseURL string, providers []identity.Provider, mint model.Provider) *Service {
-	t.Helper()
-	return StartProvidersLogging(t, databaseURL, providers, mint, observability.NewLogger(os.Stderr, "integration"))
-}
-
-// StartProvidersLogging composes the service like StartProviders with a
-// caller-supplied logger.
-func StartProvidersLogging(t *testing.T, databaseURL string, providers []identity.Provider, mint model.Provider, logger *slog.Logger) *Service {
-	t.Helper()
-	return StartServiceWithDependencies(t, databaseURL, api.Dependencies{
-		IdentityProviders: providers,
-		Bailian:           mint,
-		Logger:            logger,
-	})
 }
 
 // StartServiceWithDependencies runs the real API with the supplied external integrations.

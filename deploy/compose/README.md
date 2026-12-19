@@ -30,8 +30,6 @@ cd /srv/pin-glide-service
 - `RELEASE`: target version as literal `X.Y.Z`, without `v`.
 - `POSTGRES_USER`: PostgreSQL login. Keep it URL-safe.
 - `POSTGRES_PASSWORD`: long random URL-safe password. Do not change it on an existing volume without rotating the database credentials separately.
-- `WECHAT_APP_ID`, `WECHAT_APP_SECRET`: optional WeChat pair.
-- `QQ_APP_ID`, `QQ_APP_KEY`: optional QQ pair.
 - `BAILIAN_API_KEY`: required parent key for the approved Bailian Workspace.
 - `PIN_GLIDE_SNAPSHOT_PATH`: existing host directory for automatic snapshots.
 - `PIN_GLIDE_SNAPSHOT_TIME`: daily snapshot time in host-local `HH:MM`.

@@ -34,8 +34,6 @@ function composeFixture(version = '1.2.3') {
           PIN_GLIDE_API_ADDRESS: ':8080',
           PIN_GLIDE_DATABASE_URL: 'postgres://pin_glide:secret@postgres:5432/pin_glide?sslmode=disable',
           PIN_GLIDE_BAILIAN_API_KEY: 'parent-secret',
-          PIN_GLIDE_QQ_APP_ID: 'qq-app',
-          PIN_GLIDE_QQ_APP_KEY: 'qq-key',
         },
         ports: [{ mode: 'ingress', target: 8080, published: '33489', protocol: 'tcp', host_ip: '127.0.0.1' }],
       },

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
@@ -27,10 +26,10 @@ import (
 func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	var logs bytes.Buffer
 	e := startWithLogger(t, observability.NewLogger(&logs, "integration"))
-	owner := e.qqSender(t, "owner", "owner")
-	ownerSubject := harness.FixtureSubject("qq", "qq-app", "owner")
-	foreign := e.qqSender(t, "foreign", "foreign")
-	foreignSubject := harness.FixtureSubject("qq", "qq-app", "foreign")
+	owner := e.sender(t, "owner", "owner")
+	ownerSubject := harness.FixtureSubject("owner")
+	foreign := e.sender(t, "foreign", "foreign")
+	foreignSubject := harness.FixtureSubject("foreign")
 	ready, restricted := e.readySession(t, owner)
 	status, issued, payload := e.redeem(t, ready.SessionID, restricted, "account-grant", 0)
 	if status != http.StatusOK {
@@ -87,7 +86,7 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	}
 
 	var restored bundle
-	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderQQ, AppID: "qq-app", OpenID: "owner"}, &owner.SenderID, &restored)
+	harness.SignIn(t, e.service, e.casdoor, "owner", &owner.SenderID, &restored)
 	if restored.AccountID != owner.AccountID || restored.SenderID != owner.SenderID {
 		t.Fatal("restore replaced device identity")
 	}
@@ -98,7 +97,7 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	if status != http.StatusOK || len(associations) != 1 || associations[0].PairingID != ready.PairingID || associations[0].Presence != "offline" {
 		t.Fatalf("lookup/login changed Pairing or presence: %d %+v: %s", status, associations, payload)
 	}
-	subject := harness.FixtureSubject(string(identity.ProviderQQ), "qq-app", "owner")
+	subject := harness.FixtureSubject("owner")
 	proof := harness.OwnerProof(t, e.service, e.casdoor, restored.UserSession.Token, ready.ReceiverID, subject, nil)
 	status, payload = e.post(t, "/v2/devices/"+ready.ReceiverID+"/revoke", proof, restored.UserSession.Token)
 	if status != http.StatusNoContent {
@@ -151,7 +150,7 @@ func TestOwnAccountPreservesAuthorityOnAmbiguousStatus(t *testing.T) {
 	const openID = "conflicting-account-status"
 	owner := e.sender(t, "", openID)
 	_, issued := e.paired(t, owner, "Receiver")
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	user := fmt.Sprintf(`{"id":%q,"owner":"buddylabs","isForbidden":false,"isDeleted":false`, subject)
 	prefix := `{"status":"ok","data":` + user
 	for _, reply := range []string{
@@ -191,7 +190,7 @@ func TestOwnAccountAppliesConfirmedInactivity(t *testing.T) {
 			assertSenderBundleRevoked(t, e, second)
 
 			e.casdoor.StatusFault.Store("")
-			subject := harness.FixtureSubject("wechat", "wx-app", fault)
+			subject := harness.FixtureSubject(fault)
 			restored := restoreSenderWithPairing(t, e, subject, owner, active)
 			assertAccount(t, e, restored.UserSession.Token, subject)
 			assertAccountRejected(t, e, issued.ReceiverToken)
@@ -221,7 +220,7 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 		readFrame(t, socket, &initial)
 		pending = append(pending, pendingPairing{session.SessionID, grant, socket})
 	}
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	challenge, err := harness.LoginChallenge(t.Context(), e.service)
 	if err != nil {
 		t.Fatal(err)
@@ -300,8 +299,7 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 		t.Fatalf("restoring the individually closed Sender returned %d", status)
 	}
 	for _, fault := range []string{"deleted", "absent"} {
-		recovery, restricted := e.approvedRecovery(t, restored, active.ReceiverID, "recover-"+fault,
-			openID, active.PairingID, secondPairing.PairingID)
+		recovery, restricted := e.approvedRecovery(t, restored, active.ReceiverID, openID, active.PairingID, secondPairing.PairingID)
 		status, receiver, _ := e.redeem(t, recovery.SessionID, restricted, "redeem-"+fault, 0)
 		if status != http.StatusOK || receiver.ReceiverID != active.ReceiverID {
 			t.Fatalf("recovery before %s did not issue R for the original Receiver: %d", fault, status)
@@ -333,7 +331,7 @@ func TestOwnerRevocationAppliesConfirmedInactivity(t *testing.T) {
 	actorPairing := e.attach(t, actor, targetPairing.ReceiverID, issued.ReceiverToken)
 	connection := receiverConnected(t, e, issued.ReceiverToken)
 
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	proof := harness.OwnerProof(t, e.service, e.casdoor, actor.UserSession.Token, target.SenderID, subject, nil)
 	path := "/v2/devices/" + target.SenderID + "/revoke"
 	e.casdoor.StatusFault.Store("absent")
@@ -396,7 +394,7 @@ func TestRestoredSenderRenewsDuringCasdoorOutage(t *testing.T) {
 		t.Fatalf("logout returned %d", status)
 	}
 
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &sender.SenderID)
 	e.casdoor.StatusFault.Store("unavailable")
 	if status, _ := e.post(t, harness.LoginPath, proof, ""); status != http.StatusServiceUnavailable {

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
@@ -197,7 +196,7 @@ func TestModelCredentialsWithholdKeyAfterReceiverRevocation(t *testing.T) {
 		t.Fatal("current Receiver credential did not reach the provider")
 	}
 
-	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", "model-owner")
+	subject := harness.FixtureSubject("model-owner")
 	proof := harness.OwnerProof(t, e.service, e.casdoor, sender.UserSession.Token, receiver.ReceiverID, subject, nil)
 	e.requestOK(t, http.MethodPost, "/v2/devices/"+receiver.ReceiverID+"/revoke",
 		proof, sender.UserSession.Token, http.StatusNoContent)

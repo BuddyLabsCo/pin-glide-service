@@ -3,7 +3,6 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"time"
 )
@@ -33,28 +32,6 @@ const (
 	RefreshOverlap = 30 * time.Second
 )
 
-// ProviderKind names one supported external identity provider. Provider is part
-// of an Account's identity, so equal application and OpenID values from two
-// providers remain distinct Accounts.
-type ProviderKind string
-
-const (
-	// ProviderWeChat is the WeChat Open Platform mobile application provider.
-	ProviderWeChat ProviderKind = "wechat"
-	// ProviderQQ is the QQ Connect mobile application provider.
-	ProviderQQ ProviderKind = "qq"
-)
-
-// Identity is one identity a provider verified. AppID is the configured
-// application the verification belongs to, so the same OpenID under another
-// AppID or provider is another Account.
-type Identity struct {
-	Provider ProviderKind
-	AppID    string
-	OpenID   string
-	UnionID  string
-}
-
 // AccountProfile contains the allowed live profile fields from Casdoor.
 type AccountProfile struct {
 	Subject           string
@@ -63,35 +40,6 @@ type AccountProfile struct {
 	Picture           *string
 	Email             *string
 	EmailVerified     *bool
-}
-
-// Provider verifies one fresh authorization code. It is the external boundary
-// the identity service depends on and is implemented by each provider adapter.
-type Provider interface {
-	Kind() ProviderKind
-	Verify(ctx context.Context, code string) (Identity, error)
-}
-
-// Proof is one provider-selected fresh identity proof.
-type Proof struct {
-	Provider ProviderKind
-	Code     string
-}
-
-// SelectProof maps the compatibility fields of the proof-carrying HTTP
-// operations to one provider proof. Exactly one field may be present; callers
-// that require a proof reject an absent value in their own operation.
-func SelectProof(wechatCode, qqCode string) (Proof, error) {
-	switch {
-	case wechatCode != "" && qqCode != "":
-		return Proof{}, ErrIdentityProofConflicting
-	case wechatCode != "":
-		return Proof{Provider: ProviderWeChat, Code: wechatCode}, nil
-	case qqCode != "":
-		return Proof{Provider: ProviderQQ, Code: qqCode}, nil
-	default:
-		return Proof{}, nil
-	}
 }
 
 // Sender is one unrevoked registration in an Account's complete inventory.
@@ -150,21 +98,6 @@ type Bundle struct {
 // typed causes; the HTTP surface maps them to stable business codes, and
 // nothing else about them is public.
 var (
-	// ErrWeChatAuthorizationInvalid marks an authorization code the provider
-	// rejected; the caller must obtain a fresh one.
-	ErrWeChatAuthorizationInvalid = errors.New("wechat authorization invalid")
-	// ErrQQAuthorizationInvalid marks a QQ authorization code the provider
-	// rejected as invalid, expired or already used.
-	ErrQQAuthorizationInvalid = errors.New("qq authorization invalid")
-	// ErrIdentityProvider marks a provider that could not answer or answered
-	// unusably.
-	ErrIdentityProvider = errors.New("identity provider failed")
-	// ErrIdentityProofRequired marks an operation that requires fresh identity
-	// proof but received none.
-	ErrIdentityProofRequired = errors.New("identity proof required")
-	// ErrIdentityProofConflicting marks a request carrying proof fields for
-	// more than one provider.
-	ErrIdentityProofConflicting = errors.New("identity proof providers conflict")
 	// ErrSenderNotFound marks an unknown registration or one this Account does
 	// not own; the two are deliberately indistinguishable.
 	ErrSenderNotFound = errors.New("sender registration not found")

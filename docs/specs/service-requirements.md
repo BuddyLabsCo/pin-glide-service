@@ -85,7 +85,7 @@ A Pairing Session is one-time, valid for 5 minutes, and may be confirmed by one 
 | --- | --- | --- |
 | new_receiver | New Windows context; subsequent owning Sender confirmation | Reserve capacity, establish a new Pairing, and permit first R issuance |
 | add_sender | Existing R for that Receiver; owning Sender confirmation | Establish/replace only that Sender's Pairing; no R issuance or replacement |
-| recover_receiver | Fresh Account-owner WeChat or QQ verification and explicit replacement approval | Confirm existing key possession where available, replace R only; no new Pairing or binding-capacity reservation |
+| recover_receiver | Fresh Casdoor owner proof bound to the Receiver and Pairing Session | Confirm existing key possession where available, replace R only; no new Pairing or binding-capacity reservation |
 
 The normal new-receiver flow is:
 
@@ -105,7 +105,11 @@ Each Receiver has one current issuance generation. Newly owner-approved recovery
 
 An already credentialed Receiver authenticates add_sender session creation with existing R. Activate only the new/replacing Pairing for the confirming Sender; preserve R, its delivery connection and all other Pairings. Its B token cannot enter the receiver-token issuance path: return mode_forbids_credential_issue without changing credentials.
 
-If R is lost, a recover_receiver QR requires fresh WeChat or QQ Account-owner verification and explicit replacement approval. Clients confirm possession of an existing Pairing key where available through their authenticated reports; do not create a new Pairing or reserve a sixth binding for pure credential recovery. Revoke old R and close/cancel its active/pending connection, then return the replacement through the restricted session. Explicitly tell the approving owner that replacement interrupts this shared Receiver's connection for all of its Senders. Preserve Pairings only where Windows still has the local keys; missing keys require a separate pairing operation. New installations use new registrations. A public deviceId cannot independently recover a credential.
+When a Receiver loses R, create a `recover_receiver` Pairing Session. Before approving the request, tell the owner that replacement interrupts the Receiver's shared connection for all Senders. Use M to request a `recover_receiver` challenge at `POST /v2/auth/owner/init`. Send the Receiver's `deviceId` and the `pairingSessionId`.
+
+The challenge expires after five minutes or when the session ends, whichever comes first. Reauthenticate with Casdoor using `prompt=login` and `max_age=0`. Send M, `contextId` and the signed `idToken` to the session's authorize endpoint. The Service verifies the acting Sender, ownership, exact bindings, fresh `auth_time` and current Account status before it consumes the proof and approves the session in one transaction.
+
+Both sides report which keys they still hold. Recovery preserves confirmed Pairings, removes those with lost keys and uses no capacity. Only the Receiver can redeem replacement R using B. Redemption revokes old R and cancels its pending upgrade or closes its live connection. Use a separate Pairing operation for missing keys and a new registration for a new installation.
 
 ## 5. Cryptographic profile v1
 
@@ -220,10 +224,10 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | GET /v2/self/receivers | M | Own Receiver list, aliases and presence |
 | PATCH /v2/self/pairings/{id} | M | Rename own association alias |
 | DELETE /v2/self/pairings/{id} | M | Remove own association only |
-| POST /v2/auth/owner/init | M | Start a five-minute challenge for the confirmed operation and device |
+| POST /v2/auth/owner/init | M | Start a challenge for the confirmed operation and device. Recovery also binds the challenge to the session and its deadline |
 | POST /v2/devices/{id}/revoke | M plus fresh Casdoor proof | Permanently revoke one owned device |
 | POST /v2/pairing-sessions | none for new/recovery; R for add_sender | Create a mode-fixed restricted 5-minute context |
-| POST /v2/pairing-sessions/{id}/authorize | M; fresh WeChat or QQ proof for recovery | Confirm owner; reserve capacity only for a new distinct Pairing |
+| POST /v2/pairing-sessions/{id}/authorize | M and a session-bound Casdoor owner proof for recovery | Confirm owner; reserve capacity only for a new distinct Pairing |
 | POST /v2/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
 | DELETE /v2/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
 | POST /v2/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
@@ -257,10 +261,10 @@ Common response objects:
 | GET /v2/self/receivers | No body | 200 {items: ReceiverAssociation[]} |
 | PATCH /v2/self/pairings/{id} | alias string | 200 ReceiverAssociation with the updated own alias |
 | DELETE /v2/self/pairings/{id} | No body | 204; remove only the current Sender's association |
-| POST /v2/auth/owner/init | `operation: revoke_device` and `deviceId` | 200 LoginChallenge |
+| POST /v2/auth/owner/init | `operation` is `revoke_device` or `recover_receiver`. Send `deviceId` for either operation and `pairingSessionId` for recovery | 200 LoginChallenge |
 | POST /v2/devices/{id}/revoke | `contextId` and signed `idToken` | 204 after device-specific cleanup and proof consumption |
 | POST /v2/pairing-sessions | mode; existing receiverId for add_sender/recover_receiver | 201 {session: PairingSessionView, pairingToken, pairingTokenExpiresAt}; new_receiver allocates receiverId, add_sender also authenticates existing R |
-| POST /v2/pairing-sessions/{id}/authorize | Optional own alias; recovery also requires exactly one of wechatCode or qqCode | 200 PairingSessionView after owner/capacity checks; repeated confirmation by the same Sender returns the same authorized session |
+| POST /v2/pairing-sessions/{id}/authorize | Optional own alias for association modes. Recovery requires `contextId` and `idToken` | 200 PairingSessionView. Association claims are idempotent for the same Sender. Recovery consumes the proof once and returns no credentials |
 | POST /v2/pairing-sessions/{id}/complete | keyConfirmation: confirmed; recovery may instead report not_available; Windows recovery also reports retainedPairingIds | 200 PairingSessionView; derive the reporting side from M/B and apply mode-specific completion |
 | DELETE /v2/pairing-sessions/{id} | No body | 204 before activation; cancel unfinished work and release its reservation |
 | POST /v2/pairing-sessions/{id}/receiver-token | operationId, attempt (0 or 1) | 200 {receiverId, receiverToken}; long-lived R has no expiry field |
@@ -361,14 +365,14 @@ HTTP categories and initial code mapping:
 | 400 | invalid_request | Malformed JSON or missing required request body |
 | 422 | validation_failed | Whole-request shape/field validation, including invalid path/query/header values |
 | 401 | credential_missing, credential_invalid, credential_expired, credential_revoked | Required service credential is absent or unusable |
-| 401 | wechat_authorization_invalid, qq_authorization_invalid, refresh_reuse_detected | Invalid provider authorization, or confirmed refresh reuse with the approved family-revocation effect |
-| 403 | insufficient_scope, fresh_identity_required | Valid credential lacks operation scope or required fresh owner verification |
+| 401 | credential_invalid, refresh_reuse_detected | Invalid credential or owner proof, or confirmed refresh reuse that revokes the credential family |
+| 403 | insufficient_scope | Valid credential lacks operation scope |
 | 404 | resource_not_found | Resource does not exist or is not visible to this caller; do not distinguish another Account's resource |
 | 409 | receiver_limit_reached, receiver_already_connected | Binding cap or exclusive delivery-connection conflict |
 | 409 | device_registration_revoked | Fresh login requested restoration of an owned permanently revoked Sender registration |
 | 409 | operation_superseded, pairing_session_claimed, pairing_not_ready, mode_forbids_credential_issue | Operation ordering or authenticated session-state conflict |
 | 410 | pairing_session_expired, pairing_session_closed | An authorized caller's pairing context has expired or closed |
-| 502 | identity_provider_error, model_provider_error | The service's identity verification or provider-key issuance dependency failed |
+| 502 | model_provider_error | The model provider could not issue a key |
 | 503 | service_unavailable, model_configuration_unavailable | Service/storage or required model configuration is unavailable |
 | 503 | delivery_status_unavailable | A reliable terminal Delivery result cannot be obtained; delivery may already have occurred |
 | 500 | internal_error | Unexpected server failure, with safe public detail |
@@ -474,7 +478,7 @@ Interrupted cleanup reruns the filters on the next scheduled day without a progr
 
 These retention periods apply only to PostgreSQL. Docker/container logs are operator-managed. Backups follow the Helm manual retention/recovery workflow; unfinished recovery dependencies must not be removed. Logical deletion is not immediate physical erasure from backups or storage.
 
-Memory ciphertext release follows Delivery/request terminal processing, never the daily metadata schedule. Keep raw credentials and WeChat, QQ or Bailian secret-bearing requests/responses out of logs and published examples.
+Memory ciphertext release follows Delivery/request terminal processing, never the daily metadata schedule. Keep raw credentials and Casdoor or Bailian secret-bearing requests and responses out of logs and published examples.
 
 ## 11. Acceptance and validation
 
@@ -499,7 +503,7 @@ Repository performance tests, load/benchmark plans, latency sampling procedures 
 - Model issuance with current R and an authorized Pairing, provider expiry and failures, loss of the last Pairing, and revocation during issuance.
 - Privacy checks across database/logs/examples; metadata pg_cron retention and no payload recovery after restart.
 
-The [local smoke evidence matrix](../../test/smoke/README.md) separates scenario pass, fail and blocked states from deterministic unit/integration evidence and explicitly excluded real-provider paths. A smoke pass does not prove client-side cryptography, key storage, QR handling, platform UI behavior, or successful real QQ/WeChat authorization. Each report applies only to its recorded release, source and contract pins.
+The [local smoke evidence matrix](../../test/smoke/README.md) separates scenario pass, fail and blocked states from deterministic unit/integration evidence and explicitly excluded real-provider paths. A smoke pass does not prove client-side cryptography, key storage, QR handling, platform UI behavior, or successful Casdoor browser authentication. Each report applies only to its recorded release, source and contract pins.
 
 ## 12. Engineering and release baseline
 
@@ -517,7 +521,7 @@ Keep the future static homepage owned/hosted here, but its content, UI and imple
 
 | Baseline | Specification |
 | --- | --- |
-| S01 | Account mapping/open registration, WeChat and QQ credential issuance |
+| S01 | Account mapping, Sender registration and credential issuance with Casdoor |
 | S02 | One-time QR, client-only key establishment, delayed Pairing activation |
 | S03 | Opaque scopes, joint M/U/F renewal, long-lived Receiver credential |
 | S04 | Own aliases/Pairing removal, presence, Account security revocation |

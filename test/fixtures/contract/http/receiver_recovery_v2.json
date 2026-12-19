@@ -1,0 +1,19 @@
+{
+  "init": {
+    "operationId": "PostAuthOwnerInit",
+    "path": "/v2/auth/owner/init",
+    "method": "post",
+    "requestProperties": ["deviceId", "operation", "pairingSessionId"],
+    "requestRequired": ["deviceId", "operation"],
+    "operations": ["revoke_device", "recover_receiver"]
+  },
+  "authorize": {
+    "operationId": "PostPairingSessionAuthorize",
+    "path": "/v2/pairing-sessions/{id}/authorize",
+    "method": "post",
+    "requestProperties": ["alias", "contextId", "idToken"],
+    "requestRequired": [],
+    "responseSchema": "PairingSessionView",
+    "statuses": ["200", "400", "401", "404", "409", "410", "422", "500", "503"]
+  }
+}

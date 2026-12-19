@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
@@ -17,8 +16,8 @@ import (
 // registration-revocation outcomes on the new read path.
 func TestOwnAccountRejectsInvalidSenderAuthority(t *testing.T) {
 	e := startLogin(t)
-	e.provider.Accept("wechat", identity.Identity{AppID: "wx-app", OpenID: "owner"})
-	issued := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"wechat"}`)
+	e.subjects["wechat"] = "owner"
+	issued := e.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"wechat"}`)
 	before := e.casdoor.StatusLookups.Load()
 	for _, test := range []struct{ token, code string }{
 		{"", "credential_missing"}, {"invented", "credential_invalid"},
@@ -47,9 +46,9 @@ func TestOwnAccountRejectsInvalidSenderAuthority(t *testing.T) {
 
 func TestOwnAccountReadsFreshAllowlistedProfile(t *testing.T) {
 	e := startLogin(t)
-	e.provider.Accept("wechat", identity.Identity{AppID: "wx-app", OpenID: "owner"})
-	issued := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"wechat"}`)
-	subject := harness.FixtureSubject("wechat", "wx-app", "owner")
+	e.subjects["wechat"] = "owner"
+	issued := e.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"wechat"}`)
+	subject := harness.FixtureSubject("owner")
 	e.casdoor.Profile.Store(map[string]any{
 		"displayName": "First", "name": "synthetic-user", "avatar": "https://profile.example.test/avatar",
 		"email": "synthetic@example.test", "emailVerified": false, "password": "synthetic-private-field",

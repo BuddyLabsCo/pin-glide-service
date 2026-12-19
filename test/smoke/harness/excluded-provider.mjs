@@ -55,11 +55,11 @@ export const excludedProviderTestReferences = Object.freeze([
     observes: 'approved Receiver recovery replaces the credential and preserves Pairings whose keys remain available',
   },
   {
-    test: 'TestQQProofSupportsRecovery',
+    test: 'TestRecoveryAtReceiverLimitAfterReactivation',
     package: './test/integration/pairing',
     level: 'integration',
-    covers: ['qq-proof', 'receiver-recovery'],
-    observes: 'QQ owner proof supports Receiver credential recovery',
+    covers: ['account-reactivation', 'receiver-recovery'],
+    observes: 'Casdoor owner proof supports Receiver recovery at capacity after Account reactivation',
   },
 ]);
 

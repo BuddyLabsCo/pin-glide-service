@@ -25,9 +25,9 @@ type CreateRequest struct {
 // AuthorizeRequest is the accepted POST
 // /v2/pairing-sessions/{id}/authorize body.
 type AuthorizeRequest struct {
-	Alias      string `json:"alias,omitempty" maxLength:"256" doc:"Replacement for the claiming Sender's own alias; omit it to preserve the current alias"`
-	WeChatCode string `json:"wechatCode,omitempty" maxLength:"512" doc:"Fresh WeChat authorization; required for recover_receiver when no QQ proof is sent"`
-	QQCode     string `json:"qqCode,omitempty" maxLength:"512" doc:"Fresh QQ authorization; required for recover_receiver when no WeChat proof is sent"`
+	Alias     string `json:"alias,omitempty" maxLength:"256" doc:"Replacement for the claiming Sender's own alias; omit it to preserve the current alias"`
+	ContextID string `json:"contextId,omitempty" minLength:"1" maxLength:"128" doc:"Owner context bound to the Receiver and Pairing Session, required for recover_receiver"`
+	IDToken   string `json:"idToken,omitempty" minLength:"1" maxLength:"65536" doc:"Signed Casdoor ID token with the owner nonce and fresh auth_time, required for recover_receiver"`
 }
 
 // CompleteRequest is the accepted POST /v2/pairing-sessions/{id}/complete

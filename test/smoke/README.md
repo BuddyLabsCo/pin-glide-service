@@ -115,7 +115,7 @@ not retain those values.
 | Delivery | Exact opaque bytes and correlation, indexed outcomes, duplicates, retained metadata, Receipts, timeout, disconnect, restart, PostgreSQL outage, and storage uncertainty | Delivery integration tests | Opaque envelopes prove transport behavior, not platform decryption or display |
 | Retention and privacy | All policies, strict cutoffs, live families, durable authority, pg_cron execution, purge, restart, and payload scans | Selected scheduled-cleanup lifecycle, privilege, clock, and retry tests | Docker log retention and backup expiry remain operator-managed |
 | Release, fixtures, and recovery | Image pins, ledger convergence, fixture cleanup, stopped-writer snapshot, and disposable restore | Release, snapshot, fixture, and installer tests | Real historical upgrades only use releases declared in `release-support.json` |
-| Real-provider identity paths | `excluded`; no live pass is claimed | Eight selected identity and Pairing integration tests with provider fakes | Covers Casdoor sign-in and Sender and Receiver revocation, including signed proof checks. Receiver recovery still uses legacy provider proofs |
+| Casdoor identity paths | Excluded | Signed test tokens cover sign-in, device revocation and Receiver recovery | Live browser authentication and fresh owner proof remain outside unattended smoke |
 
 ## Fixture bootstrap and cleanup
 
@@ -165,11 +165,9 @@ node test/smoke/installation/published-install.mjs --integration-ready --from 0.
 
 ## Explicit exclusions
 
-Unattended smoke does not obtain real QQ or WeChat authorization codes. It does
-not claim successful fresh-provider login, login-family replacement, owner-proof
-Sender or Receiver device-security revocation, or owner-proof `recover_receiver`
-as deployed passes. The selected deterministic tests cover those business paths
-with provider fakes.
+The Go integration tests exercise Casdoor login, credential family replacement,
+device revocation and Receiver recovery with signed test tokens. The unattended
+smoke journey excludes Casdoor browser authentication and fresh owner proof.
 
 Platform cryptography, key storage, QR scanning, Android and Windows UI behavior,
 popup, clipboard, and shortcut verification remain client work. Performance and

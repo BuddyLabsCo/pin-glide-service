@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
@@ -75,10 +74,10 @@ func (e *environment) removeOwnPairing(t *testing.T, pairingID, credential strin
 func TestOwnAssociationListRenameAndRemovalRespectScope(t *testing.T) {
 	environment := start(t)
 	var first, second, foreign bundle
-	account := identity.Identity{OpenID: "association-owner"}
+	account := "association-owner"
 	harness.SignIn(t, environment.service, environment.casdoor, account, nil, &first)
 	harness.SignIn(t, environment.service, environment.casdoor, account, nil, &second)
-	harness.SignIn(t, environment.service, environment.casdoor, identity.Identity{OpenID: "association-foreign"}, nil, &foreign)
+	harness.SignIn(t, environment.service, environment.casdoor, "association-foreign", nil, &foreign)
 
 	held, issued := environment.paired(t, first, "Phone")
 	delivery := receiverConnected(t, environment, issued.ReceiverToken)

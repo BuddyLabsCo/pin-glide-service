@@ -16,7 +16,6 @@ import (
 // background work is needed to make a session expire.
 type Service struct {
 	pool          *sql.DB
-	provider      Provider
 	authenticator Authenticator
 	notifier      Notifier
 	// revocations is the credential half of a Sender revocation and an Account
@@ -41,45 +40,43 @@ func (s *Service) SetNotifier(notifier Notifier) {
 	s.notifier = notifier
 }
 
-// NewService composes the pairing service. A nil provider is a process
-// composed without provider credentials: recovery then reports a provider
-// failure instead of verifying anything. A nil mutations value composes a
-// process that cannot change a Sender's credentials, so permanent revocation
-// and Account switching report unavailability instead of half-applying.
-func NewService(pool *sql.DB, provider Provider, authenticator Authenticator, mutations SenderMutations) *Service {
-	return &Service{pool: pool, provider: provider, authenticator: authenticator, revocations: mutations}
+// NewService composes Pairing and the Sender credential mutations it needs.
+func NewService(pool *sql.DB, authenticator Authenticator, mutations SenderMutations) *Service {
+	return &Service{pool: pool, authenticator: authenticator, revocations: mutations}
 }
 
-// Authorize claims a session for one authenticated Sender. The first
-// successful claim fixes ownership; the same Sender repeating the call gets
-// the same session back, and another Sender receives ErrSessionClaimed.
+// Authorize claims an association session for one Sender. A repeated claim
+// by the same Sender is idempotent.
 func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now time.Time) (Session, error) {
-	session, err := sessionByID(ctx, s.pool, request.SessionID)
-	if errors.Is(err, ErrSessionNotFound) {
+	return s.authorize(ctx, request, now, "", nil)
+}
+
+// AuthorizeRecovery claims the exact Receiver and session bound to an owner
+// proof. The proof is consumed in the same transaction as the claim.
+func (s *Service) AuthorizeRecovery(ctx context.Context, request AuthorizeRequest, receiverID string, consume func(*sql.Tx) error) (Session, error) {
+	if consume == nil {
+		return Session{}, ErrCredentialInvalid
+	}
+	return s.authorize(ctx, request, time.Now().UTC(), receiverID, consume)
+}
+
+func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now time.Time, receiverID string, consume func(*sql.Tx) error) (Session, error) {
+	session, err := s.SessionByID(ctx, request.SessionID)
+	if err != nil {
 		return Session{}, err
 	}
-	if err != nil {
-		return Session{}, storageError(err)
+	if (session.Mode == ModeRecoverReceiver) != (consume != nil) {
+		return Session{}, ErrCredentialInvalid
 	}
-
 	if err := checkClaim(session, request.SenderID, now); err != nil {
 		return Session{}, err
 	}
-	if session.AuthorizedSenderID != "" {
+	if consume == nil && session.AuthorizedSenderID != "" {
 		return session, nil
 	}
 
-	// The fresh owner proof of a recovery session is an external call, so it is
-	// verified before the transaction that claims the session and reserves
-	// capacity.
-	var proof IdentityProof
-	if session.Mode == ModeRecoverReceiver {
-		proof, err = s.verifyOwner(ctx, request.Proof)
-		if err != nil {
-			return Session{}, err
-		}
-	}
-
+	var superseded []Session
+	stale := false
 	err = s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// Account status changes and Sender cleanup cancel grants under
 		// this Account lock. Recheck authority after waiting for them.
@@ -92,6 +89,51 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		}
 		if senderID != request.SenderID {
 			return ErrCredentialInvalid
+		}
+		if consume != nil {
+			recovery, err := lockRecoveryTarget(ctx, tx, request.SenderID, identity.OwnerTarget{
+				DeviceID: receiverID, SessionID: request.SessionID,
+			})
+			if err != nil {
+				return err
+			}
+			newer, err := hasNewerGrant(ctx, tx, recovery)
+			if err != nil {
+				return err
+			}
+			now = time.Now().UTC()
+			if newer {
+				if err := consume(tx); err != nil {
+					return credentialOutcome(err)
+				}
+				if err := closeSession(ctx, tx, recovery, StateSuperseded, now); err != nil {
+					return err
+				}
+				recovery.State = StateSuperseded
+				superseded = append(superseded, recovery)
+				stale = true
+				return nil
+			}
+			// Close earlier recovery sessions before locking the Sender, which
+			// their completion reports can lock while holding a session row.
+			replaced, err := closeReplacedGrants(ctx, tx, recovery, now)
+			if err != nil {
+				return err
+			}
+			if err := consume(tx); err != nil {
+				return credentialOutcome(err)
+			}
+			if err := claimSession(ctx, tx, recovery.ID, request.SenderID); err != nil {
+				return err
+			}
+			superseded, err = sessionsByIDs(ctx, tx, replaced)
+			return err
+		}
+		if session.Mode == ModeAddSender {
+			// Recovery locks the Receiver before claiming a session or locking the Sender.
+			if err := lockReceiver(ctx, tx, session.ReceiverID); err != nil {
+				return err
+			}
 		}
 		// The session may have closed or expired while the claim waited.
 		session, err := lockedSessionByID(ctx, tx, request.SessionID)
@@ -108,21 +150,26 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 				err = ErrSessionExpired
 			}
 		}()
+		// Lock the Sender before claimSession takes its foreign-key lock.
+		// Capacity checks also use this lock to serialize reservations.
+		if err := lockSender(ctx, tx, request.SenderID); err != nil {
+			return err
+		}
 		if err := claimSession(ctx, tx, request.SessionID, request.SenderID); err != nil {
 			return err
 		}
 
-		switch session.Mode {
-		case ModeNewReceiver, ModeAddSender:
-			return s.authorizeAssociation(ctx, tx, session, request)
-		case ModeRecoverReceiver:
-			return s.authorizeRecovery(ctx, tx, session, request, proof)
-		default:
-			return ErrInvalidMode
-		}
+		return s.authorizeAssociation(ctx, tx, session, request)
 	})
 	if err != nil {
 		return Session{}, err
+	}
+	// The committed closures must reach WSS even if the HTTP request ends.
+	for _, closed := range superseded {
+		s.sessionChanged(closed, now)
+	}
+	if stale {
+		return Session{}, ErrSessionClosed
 	}
 	authorized, err := sessionByID(ctx, s.pool, request.SessionID)
 	if err != nil {
@@ -246,12 +293,6 @@ func (s *Service) Resolve(ctx context.Context, token string, now time.Time) (Res
 // to retire, so the working association keeps forwarding until both clients
 // confirm the replacement.
 func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest) error {
-	// The lock serializes this Sender's capacity decisions, so two concurrent
-	// claims cannot both see a free slot, and no claim interleaves with a
-	// replacement committing its activation.
-	if err := lockSender(ctx, tx, request.SenderID); err != nil {
-		return err
-	}
 	if session.Mode == ModeAddSender {
 		// The credential that created this session authenticated one Receiver
 		// of one Account, so only that Account's Senders may claim it.
@@ -313,34 +354,6 @@ func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session 
 		}
 	}
 	return nil
-}
-
-// verifyOwner verifies one fresh provider proof and reports the Account it
-// names. The provider call is an external boundary, so it stays outside every
-// database transaction.
-func (s *Service) verifyOwner(ctx context.Context, proof identity.Proof) (IdentityProof, error) {
-	if proof.Provider == "" || proof.Code == "" {
-		return IdentityProof{}, ErrFreshIdentityRequired
-	}
-	if s.provider == nil {
-		return IdentityProof{}, ErrIdentityProvider
-	}
-	return s.provider.VerifyIdentity(ctx, proof)
-}
-
-// authorizeRecovery applies the fresh owner approval a recovery session
-// requires. Pure recovery creates no association and reserves no capacity.
-func (s *Service) authorizeRecovery(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest, proof IdentityProof) error {
-	owner, err := senderAccount(ctx, tx, request.SenderID)
-	if err != nil {
-		return err
-	}
-	if proof.AccountID != owner {
-		return ErrFreshIdentityRequired
-	}
-	// A recovery session can only replace the credential of a Receiver that
-	// already belongs to this Account.
-	return requireOwnedReceiver(ctx, tx, session.ReceiverID, request.SenderID)
 }
 
 // requireOwnedReceiver checks that a Receiver registration exists, is not
@@ -456,10 +469,6 @@ func isOutcome(err error) bool {
 		ErrAttemptUnsupported,
 		ErrIssuanceInvalid,
 		ErrRetainedPairingsInvalid,
-		ErrFreshIdentityRequired,
-		ErrWeChatAuthorizationInvalid,
-		ErrQQAuthorizationInvalid,
-		ErrIdentityProvider,
 		ErrCredentialMissing,
 		ErrCredentialInvalid,
 		ErrCredentialExpired,

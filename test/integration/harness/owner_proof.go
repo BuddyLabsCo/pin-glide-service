@@ -13,7 +13,19 @@ import (
 
 func OwnerChallenge(t *testing.T, service *Service, credential, deviceID string) protocol.LoginChallenge {
 	t.Helper()
-	body, err := json.Marshal(map[string]string{"operation": "revoke_device", "deviceId": deviceID})
+	return ownerChallenge(t, service, credential, map[string]string{"operation": "revoke_device", "deviceId": deviceID})
+}
+
+func RecoveryChallenge(t *testing.T, service *Service, credential, receiverID, sessionID string) protocol.LoginChallenge {
+	t.Helper()
+	return ownerChallenge(t, service, credential, map[string]string{
+		"operation": "recover_receiver", "deviceId": receiverID, "pairingSessionId": sessionID,
+	})
+}
+
+func ownerChallenge(t *testing.T, service *Service, credential string, fields map[string]string) protocol.LoginChallenge {
+	t.Helper()
+	body, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
 	}

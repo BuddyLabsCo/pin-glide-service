@@ -3,7 +3,7 @@
 // Package pairing_test exercises Pairing Session activation and Receiver
 // credential issuance the way a client experiences them: HTTP and real WSS
 // requests against the composed service, a disposable real PostgreSQL holding
-// the shipped schema, and a fake WeChat boundary.
+// the shipped schema, and a mocked Casdoor boundary.
 package pairing_test
 
 import (

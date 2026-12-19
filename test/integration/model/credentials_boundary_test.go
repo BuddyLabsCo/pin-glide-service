@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
@@ -129,7 +128,7 @@ func TestModelCredentialsRejectSenderAuthority(t *testing.T) {
 	// outcome: a closed registration authorizes nothing, whatever its rows
 	// still record.
 	latest := environment.sender(t, "code-authority", "openid-authority", sender.SenderID)
-	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", "openid-authority")
+	subject := harness.FixtureSubject("openid-authority")
 	body := harness.OwnerProof(t, environment.service, environment.casdoor, latest.UserSession.Token, latest.SenderID, subject, nil)
 	revocation, revoked, err := environment.post(
 		"/v2/devices/"+latest.SenderID+"/revoke", body, latest.UserSession.Token)

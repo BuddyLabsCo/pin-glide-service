@@ -25,10 +25,6 @@ type Config struct {
 	Environment         Environment
 	APIAddress          string
 	DatabaseURL         string
-	WeChatAppID         string
-	WeChatAppSecret     string
-	QQAppID             string
-	QQAppKey            string
 	CasdoorIssuer       string
 	CasdoorOrganization string
 	CasdoorClientID     string
@@ -69,13 +65,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	return Config{
-		Environment:         environment,
-		APIAddress:          apiAddress,
-		DatabaseURL:         databaseURL,
-		WeChatAppID:         strings.TrimSpace(getenv("PIN_GLIDE_WECHAT_APP_ID")),
-		WeChatAppSecret:     strings.TrimSpace(getenv("PIN_GLIDE_WECHAT_APP_SECRET")),
-		QQAppID:             strings.TrimSpace(getenv("PIN_GLIDE_QQ_APP_ID")),
-		QQAppKey:            strings.TrimSpace(getenv("PIN_GLIDE_QQ_APP_KEY")),
+		Environment: environment,
+		APIAddress:  apiAddress,
+		DatabaseURL: databaseURL,
+
 		CasdoorIssuer:       strings.TrimSpace(getenv("PIN_GLIDE_CASDOOR_ISSUER")),
 		CasdoorOrganization: strings.TrimSpace(getenv("PIN_GLIDE_CASDOOR_ORGANIZATION")),
 		CasdoorClientID:     strings.TrimSpace(getenv("PIN_GLIDE_CASDOOR_CLIENT_ID")),

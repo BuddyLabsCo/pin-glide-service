@@ -317,9 +317,7 @@ const cron = cp.spawnSync('docker', ${dockerQuery("SELECT (SELECT count(*) FROM 
 if (config.status !== 0 || !/^false\\|(?:local-workspace|local-edit)\\|qwen3$/.test(config.stdout.trim())) process.exit(96);
 const [active, runs] = cron.stdout.trim().split('|').map(Number);
 if (cron.status !== 0 || !(active > 0 && runs === 0)) process.exit(97);
-if (process.env.PIN_GLIDE_WECHAT_APP_ID || process.env.PIN_GLIDE_WECHAT_APP_SECRET ||
-    process.env.PIN_GLIDE_QQ_APP_ID || process.env.PIN_GLIDE_QQ_APP_KEY ||
-    process.env.PIN_GLIDE_BAILIAN_API_KEY || process.env.PIN_GLIDE_CASDOOR_ISSUER ||
+if (process.env.PIN_GLIDE_BAILIAN_API_KEY || process.env.PIN_GLIDE_CASDOOR_ISSUER ||
     process.env.PIN_GLIDE_CASDOOR_ORGANIZATION || process.env.PIN_GLIDE_CASDOOR_CLIENT_ID) process.exit(98);
 console.log('MASKED_APP_START');
 console.log('APP_READY');
@@ -332,10 +330,6 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
   const snapshots = path.join(f.dir, 'snapshots');
   fs.mkdirSync(snapshots);
   const providerSentinels = {
-    PIN_GLIDE_WECHAT_APP_ID: 'deployed-wechat-app',
-    PIN_GLIDE_WECHAT_APP_SECRET: 'deployed-wechat-secret',
-    PIN_GLIDE_QQ_APP_ID: 'deployed-qq-app',
-    PIN_GLIDE_QQ_APP_KEY: 'deployed-qq-key',
     PIN_GLIDE_BAILIAN_API_KEY: 'deployed-bailian-key',
     PIN_GLIDE_CASDOOR_ISSUER: 'https://deployed.example.test',
     PIN_GLIDE_CASDOOR_ORGANIZATION: 'deployed-organization',
@@ -362,8 +356,8 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
     INSERT INTO pin_glide.model_configurations (id, workspace_id, model, enabled)
     VALUES ('default', 'deployed-workspace', 'qwen3', true)
     ON CONFLICT (id) DO UPDATE SET workspace_id = excluded.workspace_id, model = excluded.model, enabled = true;
-    INSERT INTO pin_glide.identity_accounts (id, provider, app_id, open_id)
-    VALUES ('account-local', 'wechat', 'app-local', 'open-local');
+    INSERT INTO pin_glide.identity_accounts (id, issuer, subject)
+    VALUES ('account-local', 'https://id.example.test', '00000000-0000-4000-8000-000000000001');
     INSERT INTO pin_glide.identity_sender_registrations (device_name, id, account_id)
     VALUES ('Test Sender', 'sender-local', 'account-local');
     INSERT INTO pin_glide.identity_receiver_registrations (id, account_id, state)
@@ -377,6 +371,10 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
     INSERT INTO pin_glide.identity_auth_contexts (id, nonce_digest, purpose, expires_at, account_id, sender_id, device_id)
     VALUES ('context-owner', 'snapshot-owner-nonce-digest', 'revoke_device', now() + interval '1 hour',
             'account-local', 'sender-local', 'receiver-local');
+    INSERT INTO pin_glide.identity_auth_contexts
+      (id, nonce_digest, purpose, expires_at, account_id, sender_id, device_id, pairing_session_id, issued_at)
+    VALUES ('context-recovery', 'snapshot-recovery-nonce-digest', 'recover_receiver', now() + interval '1 minute',
+            'account-local', 'sender-local', 'receiver-local', 'session-local', now());
     CREATE SCHEMA fixture;
     CREATE TABLE fixture.cron_calls (called_at timestamptz NOT NULL DEFAULT now());
     SELECT cron.schedule('pin_glide_dev_canary', '1 second', 'INSERT INTO fixture.cron_calls DEFAULT VALUES');
@@ -422,8 +420,9 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
   assert.equal(sql("SELECT alias || '|' || state FROM pin_glide.pairing_pairings WHERE id = 'pairing-local'"),
     'local alias|active');
   assert.equal(sql("SELECT count(*) FROM pin_glide.delivery_deliveries WHERE id = 'delivery-local'"), '1');
-  assert.equal(sql("SELECT nonce_digest || '|' || (expires_at < now())::text FROM pin_glide.identity_auth_contexts WHERE id IN ('context-local', 'context-owner') ORDER BY id"),
-    'masked|true\nmasked|true');
+  assert.equal(sql("SELECT nonce_digest || '|' || (expires_at < now())::text FROM pin_glide.identity_auth_contexts WHERE id IN ('context-local', 'context-owner', 'context-recovery') ORDER BY id"),
+    'masked|true\nmasked|true\nmasked|true');
+  assert.equal(sql("SELECT (issued_at = '2000-01-01 UTC'::timestamptz)::text FROM pin_glide.identity_auth_contexts WHERE id = 'context-recovery'"), 'true');
   assert.equal(sql("SELECT extversion FROM pg_extension WHERE extname = 'anon'"), '3.2.3');
   assert.equal(sql("SELECT extversion FROM pg_extension WHERE extname = 'pg_cron'"), '1.6');
   assert(Number(sql("SELECT count(*) FROM cron.job WHERE active")) > 0);

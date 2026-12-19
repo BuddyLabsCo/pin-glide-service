@@ -184,8 +184,8 @@ func assertRefreshFields(t *testing.T, payload []byte) {
 // response, and ordinary rotation leaves existing access tokens working.
 func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-rotate", identity.Identity{AppID: "wx-app", OpenID: "openid-rotate"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-rotate"}`)
+	environment.subjects["code-rotate"] = "openid-rotate"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-rotate"}`)
 
 	// An expired access token never blocks renewal: the refresh token alone
 	// authorizes the rotation.
@@ -211,7 +211,7 @@ func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 	}
 
 	// Ordinary rotation revokes nothing: the renewed credentials authorize.
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	ctx := context.Background()
 	if _, err := credentials.Authenticate(ctx, rotated.UserSession.Token, identity.ScopeUserSession); err != nil {
 		t.Errorf("the renewed management credential does not authorize: %v", err)
@@ -273,8 +273,8 @@ func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 
 func TestRefreshRecoveryRejectsAPredecessorAfterAnotherRotation(t *testing.T) {
 	e := startLogin(t)
-	e.provider.Accept("code-old-predecessor", identity.Identity{AppID: "wx-app", OpenID: "old-predecessor"})
-	initial := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-old-predecessor"}`)
+	e.subjects["code-old-predecessor"] = "old-predecessor"
+	initial := e.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-old-predecessor"}`)
 	first := refreshOK(t, e, initial.Refresh.Token, "first", 0)
 	current := refreshOK(t, e, first.Refresh.Token, "second", 0)
 	refreshFails(t, e, initial.Refresh.Token, "first", 0, http.StatusConflict, "operation_superseded")
@@ -288,13 +288,13 @@ func TestRefreshRecoveryRejectsAPredecessorAfterAnotherRotation(t *testing.T) {
 // or revokes the family, even after later logical renewals.
 func TestRefreshKeepsRecordedAttemptsSuperseded(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-order", identity.Identity{AppID: "wx-app", OpenID: "openid-order"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-order"}`)
+	environment.subjects["code-order"] = "openid-order"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-order"}`)
 
 	// Attempt 1 reaches the service first while its parent is still current and
 	// performs the original rotation.
 	accepted := refreshOK(t, environment, issued.Refresh.Token, "operation-out-of-order", 1)
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	ctx := context.Background()
 	if _, err := credentials.Authenticate(ctx, accepted.Refresh.Token, identity.ScopeRefresh); err != nil {
 		t.Fatalf("the attempt 1 bundle does not authorize: %v", err)
@@ -342,8 +342,8 @@ func TestRefreshKeepsRecordedAttemptsSuperseded(t *testing.T) {
 // renews with it nor revokes its family.
 func TestRefreshRejectsAnAttemptThatIsNotItsRetransmission(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-mismatch", identity.Identity{AppID: "wx-app", OpenID: "openid-mismatch"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-mismatch"}`)
+	environment.subjects["code-mismatch"] = "openid-mismatch"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-mismatch"}`)
 
 	// The successor the recorded operation issued is still current, so it is
 	// not that operation's retransmission: the attempt is rejected, credits
@@ -360,11 +360,11 @@ func TestRefreshRejectsAnAttemptThatIsNotItsRetransmission(t *testing.T) {
 
 	// A stale operation ID of the family a fresh login replaced is not an
 	// operation of the family that login authenticated either.
-	environment.provider.Accept("code-mismatch-again", identity.Identity{AppID: "wx-app", OpenID: "openid-mismatch"})
-	authenticated := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-mismatch-again","senderId":"`+issued.SenderID+`"}`)
+	environment.subjects["code-mismatch-again"] = "openid-mismatch"
+	authenticated := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-mismatch-again","senderId":"`+issued.SenderID+`"}`)
 	refreshFails(t, environment, authenticated.Refresh.Token, "operation-mismatch", 1,
 		http.StatusConflict, "operation_mismatch")
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	if _, err := credentials.Authenticate(context.Background(), authenticated.UserSession.Token, identity.ScopeUserSession); err != nil {
 		t.Errorf("a stale operation revoked the family the login authenticated: %v", err)
 	}
@@ -374,10 +374,10 @@ func TestRefreshRejectsAnAttemptThatIsNotItsRetransmission(t *testing.T) {
 // nothing else.
 func TestRefreshRevokesOnlyTheReusedFamily(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-reuse", identity.Identity{AppID: "wx-app", OpenID: "openid-reuse"})
-	environment.provider.Accept("code-unrelated", identity.Identity{AppID: "wx-app", OpenID: "openid-unrelated"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-reuse"}`)
-	unrelated := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-unrelated"}`)
+	environment.subjects["code-reuse"] = "openid-reuse"
+	environment.subjects["code-unrelated"] = "openid-unrelated"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-reuse"}`)
+	unrelated := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-unrelated"}`)
 
 	rotated := refreshOK(t, environment, issued.Refresh.Token, "operation-c", 0)
 
@@ -394,8 +394,8 @@ func TestRefreshRevokesOnlyTheReusedFamily(t *testing.T) {
 
 	// Replay revocation ends a family, not the registration: the same Sender
 	// signs in again and receives a new family.
-	environment.provider.Accept("code-reuse-again", identity.Identity{AppID: "wx-app", OpenID: "openid-reuse"})
-	restored := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-reuse-again","senderId":"`+issued.SenderID+`"}`)
+	environment.subjects["code-reuse-again"] = "openid-reuse"
+	restored := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-reuse-again","senderId":"`+issued.SenderID+`"}`)
 	if restored.SenderID != issued.SenderID {
 		t.Errorf("login restored sender %q, want %q", restored.SenderID, issued.SenderID)
 	}
@@ -405,10 +405,10 @@ func TestRefreshRevokesOnlyTheReusedFamily(t *testing.T) {
 // revoking the family a caller might claim.
 func TestRefreshRejectsUnknownAndExpiredTokensWithoutRevoking(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-expiry", identity.Identity{AppID: "wx-app", OpenID: "openid-expiry"})
-	environment.provider.Accept("code-bystander", identity.Identity{AppID: "wx-app", OpenID: "openid-bystander"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-expiry"}`)
-	bystander := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-bystander"}`)
+	environment.subjects["code-expiry"] = "openid-expiry"
+	environment.subjects["code-bystander"] = "openid-bystander"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-expiry"}`)
+	bystander := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-bystander"}`)
 
 	refreshFails(t, environment, "credential-that-was-never-issued", "operation-unknown", 0,
 		http.StatusUnauthorized, "credential_invalid")
@@ -423,7 +423,7 @@ func TestRefreshRejectsUnknownAndExpiredTokensWithoutRevoking(t *testing.T) {
 	refreshFails(t, environment, issued.Refresh.Token, "operation-expired", 1,
 		http.StatusUnauthorized, "credential_expired")
 
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	if _, err := credentials.Authenticate(context.Background(), issued.UserSession.Token, identity.ScopeUserSession); err != nil {
 		t.Errorf("an expired token revoked its family: %v", err)
 	}
@@ -434,10 +434,10 @@ func TestRefreshRejectsUnknownAndExpiredTokensWithoutRevoking(t *testing.T) {
 // inside the overlap and before the consumed token's own expiry.
 func TestRefreshRecoveryIsBoundedByOverlapAndParentExpiry(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-window", identity.Identity{AppID: "wx-app", OpenID: "openid-window"})
-	windowed := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
-	inside := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
-	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
+	environment.subjects["code-window"] = "openid-window"
+	windowed := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-window"}`)
+	inside := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-window"}`)
+	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-window"}`)
 
 	age := func(successor refreshResponse, elapsed time.Duration) {
 		t.Helper()

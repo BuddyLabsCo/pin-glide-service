@@ -47,38 +47,12 @@ func TestLoadRequiresDatabaseURLInProduction(t *testing.T) {
 	}
 }
 
-// Neither identity provider is required at startup; an operation that uses an
-// unavailable provider reports that only when invoked.
-func TestLoadAllowsProductionWithoutIdentityProviders(t *testing.T) {
-	loaded, err := config.Load(func(name string) string {
-		switch name {
-		case "PIN_GLIDE_ENV":
-			return "production"
-		case "PIN_GLIDE_DATABASE_URL":
-			return "postgres://example@db.internal:5432/pin_glide"
-		}
-		return ""
-	})
-	if err != nil {
-		t.Fatalf("Load rejected production configuration without identity providers: %v", err)
-	}
-	if loaded.WeChatAppID != "" || loaded.WeChatAppSecret != "" ||
-		loaded.QQAppID != "" || loaded.QQAppKey != "" || loaded.BailianAPIKey != "" {
-		t.Errorf("provider credentials = %q/%q/%q/%q/%q, want absent",
-			loaded.WeChatAppID, loaded.WeChatAppSecret,
-			loaded.QQAppID, loaded.QQAppKey, loaded.BailianAPIKey)
-	}
-}
-
 func TestLoadKeepsExplicitValues(t *testing.T) {
 	values := map[string]string{
-		"PIN_GLIDE_ENV":                  " production ",
-		"PIN_GLIDE_API_ADDRESS":          " 127.0.0.1:9090 ",
-		"PIN_GLIDE_DATABASE_URL":         "postgres://example@db.internal:5432/pin_glide",
-		"PIN_GLIDE_WECHAT_APP_ID":        " wx-app ",
-		"PIN_GLIDE_WECHAT_APP_SECRET":    " wx-secret ",
-		"PIN_GLIDE_QQ_APP_ID":            " qq-app ",
-		"PIN_GLIDE_QQ_APP_KEY":           " qq-key ",
+		"PIN_GLIDE_ENV":          " production ",
+		"PIN_GLIDE_API_ADDRESS":  " 127.0.0.1:9090 ",
+		"PIN_GLIDE_DATABASE_URL": "postgres://example@db.internal:5432/pin_glide",
+
 		"PIN_GLIDE_CASDOOR_ISSUER":       " https://id.example.test ",
 		"PIN_GLIDE_CASDOOR_ORGANIZATION": " buddylabs ",
 		"PIN_GLIDE_CASDOOR_CLIENT_ID":    " shared-test-client ",
@@ -97,12 +71,6 @@ func TestLoadKeepsExplicitValues(t *testing.T) {
 	}
 	if loaded.DatabaseURL != values["PIN_GLIDE_DATABASE_URL"] {
 		t.Errorf("database URL = %q", loaded.DatabaseURL)
-	}
-	if loaded.WeChatAppID != "wx-app" || loaded.WeChatAppSecret != "wx-secret" {
-		t.Errorf("wechat credentials = %q/%q, want the configured values", loaded.WeChatAppID, loaded.WeChatAppSecret)
-	}
-	if loaded.QQAppID != "qq-app" || loaded.QQAppKey != "qq-key" {
-		t.Errorf("qq credentials = %q/%q, want the configured values", loaded.QQAppID, loaded.QQAppKey)
 	}
 	if loaded.CasdoorIssuer != "https://id.example.test" || loaded.CasdoorOrganization != "buddylabs" ||
 		loaded.CasdoorClientID != "shared-test-client" {

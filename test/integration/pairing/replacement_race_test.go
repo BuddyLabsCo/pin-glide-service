@@ -4,7 +4,7 @@
 // credentialed Receiver and replacing one Sender's own Pairing the way a
 // client experiences them: HTTP and real WSS requests against the composed
 // service, a disposable real PostgreSQL holding the shipped schema, and a fake
-// WeChat boundary.
+// Casdoor boundary.
 package pairing_test
 
 import (

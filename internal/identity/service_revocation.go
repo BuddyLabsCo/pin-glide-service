@@ -59,6 +59,9 @@ func (s *Service) SwitchAccountTx(ctx context.Context, tx *sql.Tx, senderID, pre
 	if !presented.ExpiresAt.After(now) {
 		return ErrCredentialExpired
 	}
+	if err := invalidateSenderRecoveryContexts(ctx, tx, senderID); err != nil {
+		return err
+	}
 	return revokeSenderCredentials(ctx, tx, senderID, now)
 }
 

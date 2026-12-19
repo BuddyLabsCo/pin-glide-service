@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
@@ -26,7 +25,7 @@ import (
 func (e *environment) revokeDevice(t *testing.T, deviceID, credential, openID string) (int, []byte) {
 	t.Helper()
 
-	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	body := harness.OwnerProof(t, e.service, e.casdoor, credential, deviceID, subject, nil)
 	return e.post(t, "/v2/devices/"+deviceID+"/revoke", body, credential)
 }
@@ -219,7 +218,7 @@ func TestReceiverRevocationInvalidatesEveryOutstandingGrant(t *testing.T) {
 	pending, pendingToken := environment.readySession(t, owner)
 	recovered, recoveredToken := environment.paired(t, owner, "Recovered")
 	recovery, restricted := environment.createRecovery(t, recovered.ReceiverID)
-	environment.claimRecovery(t, recovery.SessionID, "code-revoke-grants-approval", "openid-revoke-grants", owner)
+	environment.claimRecovery(t, recovery, "openid-revoke-grants", owner)
 
 	environment.revokeDeviceOK(t, issued.ReceiverID, owner.UserSession.Token,
 		"openid-revoke-grants")
@@ -275,7 +274,7 @@ func TestReceiverRevocationSerializesWithRedemptionAndUpgrade(t *testing.T) {
 	const openID = "openid-revoke-race"
 	owner := e.sender(t, "", openID)
 	credential := owner.UserSession.Token
-	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 
 	raceRedemption := func(t *testing.T, session sessionView, grant string, redeemFirst bool) {
 		t.Helper()
@@ -327,7 +326,7 @@ func TestReceiverRevocationSerializesWithRedemptionAndUpgrade(t *testing.T) {
 	t.Run("revocation precedes recovery redemption", func(t *testing.T) {
 		recovered, issued := e.paired(t, owner, "Recovered")
 		recovery, grant := e.approvedRecovery(t, owner, recovered.ReceiverID,
-			"code-revoke-race-approval", openID, recovered.PairingID)
+			openID, recovered.PairingID)
 		raceRedemption(t, recovery, grant, false)
 		receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 	})

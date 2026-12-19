@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 )
@@ -37,8 +36,8 @@ func LoginChallenge(ctx context.Context, service *Service) (protocol.LoginChalle
 }
 
 // FixtureSubject maps synthetic identities to stable, distinct UUIDs.
-func FixtureSubject(provider, appID, openID string) string {
-	sum := sha256.Sum256([]byte(provider + "\x00" + appID + "\x00" + openID))
+func FixtureSubject(label string) string {
+	sum := sha256.Sum256([]byte(label))
 	sum[6] = (sum[6] & 0x0f) | 0x40
 	sum[8] = (sum[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
@@ -60,20 +59,9 @@ func LoginBody(t *testing.T, service *Service, fake *fakecasdoor.Fake, subject, 
 	return string(body)
 }
 
-// BindLegacyProof seeds fixture authority for tests of the legacy owner operations.
-func (s *Service) BindLegacyProof(t *testing.T, accountID string, verified identity.Identity) {
+func SignIn(t *testing.T, service *Service, fake *fakecasdoor.Fake, label string, senderID *string, target any) {
 	t.Helper()
-	_, err := s.pool.ExecContext(t.Context(), `
-UPDATE pin_glide.identity_accounts SET provider = $2, app_id = $3, open_id = $4 WHERE id = $1`,
-		accountID, verified.Provider, verified.AppID, verified.OpenID)
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func SignIn(t *testing.T, service *Service, fake *fakecasdoor.Fake, verified identity.Identity, senderID *string, target any) {
-	t.Helper()
-	subject := FixtureSubject(string(verified.Provider), verified.AppID, verified.OpenID)
+	subject := FixtureSubject(label)
 	body := LoginBody(t, service, fake, subject, "Test Sender", senderID)
 	resp, err := service.Client.Post(service.BaseURL+LoginPath, "application/json", strings.NewReader(body))
 	if err != nil {
@@ -83,18 +71,11 @@ func SignIn(t *testing.T, service *Service, fake *fakecasdoor.Fake, verified ide
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("sign-in returned %d", resp.StatusCode)
 	}
-	var bundle httpidentity.CredentialBundle
 	payload, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(payload, &bundle); err != nil {
-		t.Fatal(err)
-	}
 	if err := json.Unmarshal(payload, target); err != nil {
 		t.Fatal(err)
-	}
-	if verified.Provider != "" {
-		service.BindLegacyProof(t, bundle.AccountID, verified)
 	}
 }

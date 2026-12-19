@@ -138,11 +138,11 @@ func readDeviceRevocationFixture(t *testing.T) deviceRevocationFixture {
 func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 	environment := startLogin(t)
 	for _, openID := range []string{"revoked", "foreign"} {
-		environment.provider.Accept("code-"+openID, identity.Identity{AppID: "wx-app", OpenID: "openid-" + openID})
+		environment.subjects["code-"+openID] = "openid-" + openID
 	}
-	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoked"}`)
-	sharing := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoked"}`)
-	foreign := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-foreign"}`)
+	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-revoked"}`)
+	sharing := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-revoked"}`)
+	foreign := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-foreign"}`)
 	environment.seedPairing(t, "receiver-revoke", "pairing-revoked", revoked.SenderID)
 	environment.seedPairing(t, "receiver-revoke", "pairing-sharing", sharing.SenderID)
 
@@ -163,7 +163,7 @@ func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 		{token: revoked.Uploader.Token, scope: identity.ScopeUploader},
 		{token: revoked.Refresh.Token, scope: identity.ScopeRefresh},
 	} {
-		if _, err := identity.NewService(environment.pool, nil).Authenticate(
+		if _, err := identity.NewService(environment.pool).Authenticate(
 			context.Background(), credential.token, credential.scope); !errors.Is(err, identity.ErrSenderRevoked) {
 			t.Errorf("the revoked %s credential reports %v, want device_registration_revoked", credential.scope, err)
 		}
@@ -189,8 +189,8 @@ func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 		WHERE id = $1 AND state = 'revoked' AND revoked_at IS NOT NULL`, revoked.SenderID); closed != 1 {
 		t.Errorf("the revoked registration is not stored as permanently closed: %d rows", closed)
 	}
-	environment.provider.Accept("code-revoke-again", identity.Identity{AppID: "wx-app", OpenID: "openid-revoked"})
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-again","senderId":"`+revoked.SenderID+`"}`, http.StatusConflict)
+	environment.subjects["code-revoke-again"] = "openid-revoked"
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":"code-revoke-again","senderId":"`+revoked.SenderID+`"}`, http.StatusConflict)
 	if recreated := environment.count(t, `SELECT count(*) FROM pin_glide.identity_sender_registrations
 		WHERE account_id = $1`, revoked.AccountID); recreated != 2 {
 		t.Errorf("a refused restore changed the Account's registrations: %d rows", recreated)
@@ -198,7 +198,7 @@ func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 
 	// The same Account can still register a new installation, which is the
 	// supported way back from a revocation.
-	registered := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-again"}`)
+	registered := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-revoke-again"}`)
 	if registered.SenderID == revoked.SenderID {
 		t.Errorf("a new registration reused the closed Sender ID %q", revoked.SenderID)
 	}
@@ -215,7 +215,7 @@ func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 
 func (e *loginEnvironment) ownerProof(t *testing.T, credential, deviceID, openID string) string {
 	t.Helper()
-	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	return harness.OwnerProof(t, e.service, e.casdoor, credential, deviceID, subject, nil)
 }
 
@@ -224,8 +224,8 @@ func (e *loginEnvironment) ownerProof(t *testing.T, credential, deviceID, openID
 // revocation for a closed registration, and the retry succeeds.
 func TestOwnerRevocationRollsBackWhenCleanupCannotCommit(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-revoke-rollback", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-rollback"})
-	owned := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-rollback"}`)
+	environment.subjects["code-revoke-rollback"] = "openid-revoke-rollback"
+	owned := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-revoke-rollback"}`)
 	environment.seedPairing(t, "receiver-revoke-rollback", "pairing-revoke-rollback", owned.SenderID)
 	body := environment.ownerProof(t, owned.UserSession.Token, owned.SenderID, "openid-revoke-rollback")
 
@@ -246,8 +246,8 @@ func TestOwnerRevocationRollsBackWhenCleanupCannotCommit(t *testing.T) {
 	environment.exec(t, `DROP TRIGGER trg_identity_sender_registrations_test_reject_close ON pin_glide.identity_sender_registrations`)
 	environment.exec(t, `DROP FUNCTION pin_glide.identity_sender_registrations_test_reject_close()`)
 	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, body)
-	environment.provider.Accept("code-revoke-rollback-restore", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-rollback"})
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-rollback-restore","senderId":"`+owned.SenderID+`"}`,
+	environment.subjects["code-revoke-rollback-restore"] = "openid-revoke-rollback"
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":"code-revoke-rollback-restore","senderId":"`+owned.SenderID+`"}`,
 		http.StatusConflict)
 }
 
@@ -257,8 +257,8 @@ func TestOwnerRevocationRollsBackWhenCleanupCannotCommit(t *testing.T) {
 // authorizes nothing.
 func TestRevokedSenderCannotActOnItsOwnRegistration(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-revoke-quiet", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-quiet"})
-	owned := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-quiet"}`)
+	environment.subjects["code-revoke-quiet"] = "openid-revoke-quiet"
+	owned := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-revoke-quiet"}`)
 	body := environment.ownerProof(t, owned.UserSession.Token, owned.SenderID, "openid-revoke-quiet")
 	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, body)
 

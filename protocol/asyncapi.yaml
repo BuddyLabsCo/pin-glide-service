@@ -77,17 +77,19 @@ channels:
       channels close with 1008 policy_violation.
 
       A recover_receiver session replaces the credential of an existing
-      Receiver instead of forming a Pairing. Its two authenticated reports
-      state which existing Pairing keys survived: the approving Sender reports
-      whether it still holds the key of its own association, and the Receiver
+      Receiver. Before either side can report, the owning Sender uses the
+      HTTPS owner flow with M and a fresh Casdoor proof bound to this Receiver
+      and Pairing Session. Approval supersedes older grants and closes their
+      Pairing channels. The current delivery connection continues until
+      redemption. The approving Sender reports whether it still holds the key
+      of its own association, and the Receiver
       side reports the Pairing IDs it still holds, which preserves exactly
       those associations and removes the Receiver's other ones. An association
       the approving Sender no longer holds a key for does not survive the
       recovery either, and the unfinished work that Sender had with the
       Receiver closes with it. Such a session reaches credential_ready once
       both sides have reported, creates no Pairing ID and reserves no capacity,
-      and its Receiver side redeems the replacement over HTTPS exactly like a
-      first credential.
+      and only its Receiver side can redeem the replacement over HTTPS with B.
 
       The Pairing ID a session publishes on its first claim is the identity
       both participants store their provisional key under, and neither selects
