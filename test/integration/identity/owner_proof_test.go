@@ -15,12 +15,12 @@ import (
 
 func TestOwnerProofBindsSenderAndTargetAndIsSingleUse(t *testing.T) {
 	e := startLogin(t)
-	owner := identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: "owner"}
+	owner := "owner"
 	var actor, target, other bundle
 	for _, issued := range []*bundle{&actor, &target, &other} {
 		harness.SignIn(t, e.service, e.casdoor, owner, nil, issued)
 	}
-	subject := harness.FixtureSubject(string(owner.Provider), owner.AppID, owner.OpenID)
+	subject := harness.FixtureSubject(owner)
 	body := harness.OwnerProof(t, e.service, e.casdoor, actor.UserSession.Token, target.SenderID, subject,
 		nil)
 	revokeFails(t, e, other.SenderID, actor.UserSession.Token, body, http.StatusUnauthorized, "credential_invalid")
@@ -51,11 +51,11 @@ func TestOwnerProofBindsSenderAndTargetAndIsSingleUse(t *testing.T) {
 
 func TestOwnerRevocationRequiresFreshSignedAuthentication(t *testing.T) {
 	e := startLogin(t)
-	owner := identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: "owner"}
+	owner := "owner"
 	var actor, target bundle
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &actor)
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &target)
-	subject := harness.FixtureSubject(string(owner.Provider), owner.AppID, owner.OpenID)
+	subject := harness.FixtureSubject(owner)
 
 	for _, tc := range []struct {
 		name    string
@@ -99,11 +99,11 @@ func TestOwnerRevocationRequiresFreshSignedAuthentication(t *testing.T) {
 
 func TestOwnerRevocationRechecksManagementAfterLookup(t *testing.T) {
 	e := startLogin(t)
-	owner := identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: "owner"}
+	owner := "owner"
 	var actor, target bundle
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &actor)
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &target)
-	proof := e.ownerProof(t, actor.UserSession.Token, target.SenderID, owner.OpenID)
+	proof := e.ownerProof(t, actor.UserSession.Token, target.SenderID, owner)
 
 	e.rejectRevocationDuringStatusLookup(t, target.SenderID, actor.UserSession.Token, proof, func() {
 		logoutOK(t, e, actor.UserSession.Token, "")
@@ -113,11 +113,11 @@ func TestOwnerRevocationRechecksManagementAfterLookup(t *testing.T) {
 
 func TestOwnerRevocationRechecksExpiryAfterLookup(t *testing.T) {
 	e := startLogin(t)
-	owner := identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: "owner"}
+	owner := "owner"
 	var actor, target bundle
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &actor)
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &target)
-	subject := harness.FixtureSubject(string(owner.Provider), owner.AppID, owner.OpenID)
+	subject := harness.FixtureSubject(owner)
 
 	t.Run("owner context expires", func(t *testing.T) {
 		challenge := harness.OwnerChallenge(t, e.service, actor.UserSession.Token, target.SenderID)

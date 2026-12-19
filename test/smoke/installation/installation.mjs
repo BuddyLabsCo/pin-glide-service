@@ -89,9 +89,5 @@ export function summarizeCompose(config, target, release) {
       dbTools: dbToolsImage,
       postgres: postgresImage,
     },
-    providers: {
-      wechat: Boolean(api.environment.PIN_GLIDE_WECHAT_APP_ID && api.environment.PIN_GLIDE_WECHAT_APP_SECRET),
-      qq: Boolean(api.environment.PIN_GLIDE_QQ_APP_ID && api.environment.PIN_GLIDE_QQ_APP_KEY),
-    },
   };
 }

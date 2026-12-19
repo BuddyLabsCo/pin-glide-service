@@ -24,7 +24,7 @@ func TestAccountDisablementRacesRenewalRedemptionAndUpgrade(t *testing.T) {
 	foreign := e.sender(t, "", "another-account")
 	active, issued := e.paired(t, owner, "Retained Receiver")
 	ready, grant := e.readySession(t, owner)
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
 	e.casdoor.StatusFault.Store("disabled")
 
@@ -101,7 +101,7 @@ func TestAccountDisablementRacesRenewalRedemptionAndUpgrade(t *testing.T) {
 	}
 	assertSenderBundleRevoked(t, e, renewed)
 	e.casdoor.StatusFault.Store("")
-	assertAccount(t, e, foreign.UserSession.Token, harness.FixtureSubject("wechat", "wx-app", "another-account"))
+	assertAccount(t, e, foreign.UserSession.Token, harness.FixtureSubject("another-account"))
 }
 
 func TestConfirmedDisablementSurvivesLoginDisconnect(t *testing.T) {
@@ -111,7 +111,7 @@ func TestConfirmedDisablementSurvivesLoginDisconnect(t *testing.T) {
 	_, issued := e.paired(t, owner, "Receiver")
 	connection := receiverConnected(t, e, issued.ReceiverToken)
 	ready, _ := e.readySession(t, owner)
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
 	e.casdoor.StatusFault.Store("disabled")
 
@@ -145,7 +145,7 @@ func TestOlderActiveLookupCannotReverseNewerDisablement(t *testing.T) {
 	e := start(t)
 	const openID = "account-status-order"
 	owner := e.sender(t, "", openID)
-	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	olderProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
 	newerProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
 	observed, release := e.casdoor.PauseNextStatusLookup()

@@ -5,7 +5,37 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
+
+// RecoveryDeadline checks that the Sender can start fresh authorization for
+// this Receiver and session. The caller holds the active Account lock.
+func (s *Service) RecoveryDeadline(ctx context.Context, tx *sql.Tx, senderID string, target identity.OwnerTarget) (time.Time, error) {
+	session, err := lockRecoveryTarget(ctx, tx, senderID, target)
+	return session.ExpiresAt, storageError(err)
+}
+
+func lockRecoveryTarget(ctx context.Context, tx *sql.Tx, senderID string, target identity.OwnerTarget) (Session, error) {
+	// Redemption and Receiver revocation lock the Receiver before its sessions.
+	if err := requireOwnedReceiver(ctx, tx, target.DeviceID, senderID); err != nil {
+		return Session{}, err
+	}
+	session, err := lockedSessionByID(ctx, tx, target.SessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if session.Mode != ModeRecoverReceiver || session.ReceiverID != target.DeviceID {
+		return Session{}, ErrSessionNotFound
+	}
+	if err := checkClaim(session, senderID, time.Now().UTC()); err != nil {
+		return Session{}, err
+	}
+	if session.AuthorizedSenderID != "" {
+		return Session{}, ErrSessionClosed
+	}
+	return session, nil
+}
 
 // recoveryOutcome is what one committed recovery report changes beyond its
 // session row: the approving Sender's own association it no longer holds, and

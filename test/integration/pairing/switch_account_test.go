@@ -43,7 +43,7 @@ func TestAccountSwitchAnnouncesItsRemovedAssociationToTheReceiver(t *testing.T) 
 	}
 	delivery := receiverConnected(t, environment, issued.ReceiverToken)
 	recovery, restricted := environment.approvedRecovery(t, first, held.ReceiverID,
-		"switch-recovery-approval", "openid-switch-notify", held.PairingID, claimed.PairingID)
+		"openid-switch-notify", held.PairingID, claimed.PairingID)
 	pairingSocket := environment.dial(t, recovery.SessionID, restricted)
 	var snapshot protocol.PairingState
 	readFrame(t, pairingSocket, &snapshot)
@@ -79,8 +79,8 @@ func TestAccountSwitchSerializesWithRecoveryRedemption(t *testing.T) {
 	const subject = "switch-and-redeem"
 	sender := e.sender(t, "owner", subject)
 	pairing, _ := e.paired(t, sender, "Phone")
-	older, olderToken := e.approvedRecovery(t, sender, pairing.ReceiverID, "first-recovery", subject, pairing.PairingID)
-	newer, restricted := e.approvedRecovery(t, sender, pairing.ReceiverID, "second-recovery", subject, pairing.PairingID)
+	older, olderToken := e.approvedRecovery(t, sender, pairing.ReceiverID, subject, pairing.PairingID)
+	newer, restricted := e.approvedRecovery(t, sender, pairing.ReceiverID, subject, pairing.PairingID)
 	if older.SessionID > newer.SessionID {
 		older, newer = newer, older
 		restricted = olderToken

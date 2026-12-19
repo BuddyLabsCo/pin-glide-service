@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
@@ -19,7 +20,7 @@ func TestHealthReflectsPostgreSQLAvailability(t *testing.T) {
 	postgres := harness.StartPostgres(t)
 	// Health does not exercise the WeChat boundary, so this service is
 	// composed without a provider.
-	service := harness.StartService(t, postgres.DSN, nil, nil)
+	service := harness.StartServiceWithDependencies(t, postgres.DSN, api.Dependencies{})
 
 	assertHealth(t, service, http.StatusOK, "ok")
 

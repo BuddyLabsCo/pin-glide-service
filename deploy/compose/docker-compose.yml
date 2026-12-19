@@ -39,10 +39,6 @@ services:
       PIN_GLIDE_DATABASE_URL: postgres://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/pin_glide?sslmode=disable
       # Optional identity providers. A missing or partial pair is reported only
       # when that provider is used.
-      PIN_GLIDE_WECHAT_APP_ID: ${WECHAT_APP_ID:-}
-      PIN_GLIDE_WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
-      PIN_GLIDE_QQ_APP_ID: ${QQ_APP_ID:-}
-      PIN_GLIDE_QQ_APP_KEY: ${QQ_APP_KEY:-}
       PIN_GLIDE_CASDOOR_ISSUER: ${CASDOOR_ISSUER:-}
       PIN_GLIDE_CASDOOR_ORGANIZATION: ${CASDOOR_ORGANIZATION:-}
       PIN_GLIDE_CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:-}

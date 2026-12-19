@@ -5,10 +5,6 @@ import test from 'node:test';
 
 const compose = fileURLToPath(new URL('../../deploy/compose/docker-compose.yml', import.meta.url));
 const providerVariables = [
-  'WECHAT_APP_ID',
-  'WECHAT_APP_SECRET',
-  'QQ_APP_ID',
-  'QQ_APP_KEY',
   'CASDOOR_ISSUER',
   'CASDOOR_ORGANIZATION',
   'CASDOOR_CLIENT_ID',
@@ -36,84 +32,6 @@ function composeServices(provider) {
 }
 
 const configured = provider => composeServices(provider).api;
-
-test('Compose interpolates every supported identity-provider startup matrix', () => {
-  const cases = [
-    {
-      name: 'neither provider configured',
-      env: {},
-      want: {},
-    },
-    {
-      name: 'only WeChat configured',
-      env: {
-        WECHAT_APP_ID: 'wx-app',
-        WECHAT_APP_SECRET: 'wx-secret',
-      },
-      want: {
-        PIN_GLIDE_WECHAT_APP_ID: 'wx-app',
-        PIN_GLIDE_WECHAT_APP_SECRET: 'wx-secret',
-      },
-    },
-    {
-      name: 'only QQ configured',
-      env: {
-        QQ_APP_ID: 'qq-app',
-        QQ_APP_KEY: 'qq-app-key',
-      },
-      want: {
-        PIN_GLIDE_QQ_APP_ID: 'qq-app',
-        PIN_GLIDE_QQ_APP_KEY: 'qq-app-key',
-      },
-    },
-    {
-      name: 'both providers configured',
-      env: {
-        WECHAT_APP_ID: 'wx-app',
-        WECHAT_APP_SECRET: 'wx-secret',
-        QQ_APP_ID: 'qq-app',
-        QQ_APP_KEY: 'qq-app-key',
-      },
-      want: {
-        PIN_GLIDE_WECHAT_APP_ID: 'wx-app',
-        PIN_GLIDE_WECHAT_APP_SECRET: 'wx-secret',
-        PIN_GLIDE_QQ_APP_ID: 'qq-app',
-        PIN_GLIDE_QQ_APP_KEY: 'qq-app-key',
-      },
-    },
-    {
-      name: 'WeChat partially configured',
-      env: {
-        WECHAT_APP_ID: 'wx-app',
-      },
-      want: {
-        PIN_GLIDE_WECHAT_APP_ID: 'wx-app',
-      },
-    },
-    {
-      name: 'QQ partially configured',
-      env: {
-        QQ_APP_KEY: 'qq-app-key',
-      },
-      want: {
-        PIN_GLIDE_QQ_APP_KEY: 'qq-app-key',
-      },
-    },
-  ];
-
-  const variables = [
-    'PIN_GLIDE_WECHAT_APP_ID',
-    'PIN_GLIDE_WECHAT_APP_SECRET',
-    'PIN_GLIDE_QQ_APP_ID',
-    'PIN_GLIDE_QQ_APP_KEY',
-  ];
-  for (const item of cases) {
-    const api = configured(item.env);
-    for (const name of variables) {
-      assert.equal(api.environment[name] ?? '', item.want[name] ?? '', `${item.name}: ${name}`);
-    }
-  }
-});
 
 test('Compose publishes the adopted LAN API port while keeping the container listener unchanged', () => {
   const api = configured({});

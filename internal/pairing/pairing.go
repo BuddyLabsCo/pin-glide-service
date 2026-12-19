@@ -7,8 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
 
 // ReceiverLimit is how many distinct Receivers one Sender may associate with.
@@ -154,7 +152,6 @@ type AuthorizeRequest struct {
 	SenderID             string
 	ManagementCredential string
 	Alias                string
-	Proof                identity.Proof
 }
 
 // KeyConfirmation is one client's authenticated report that it saved the
@@ -295,15 +292,6 @@ var (
 	// the wrong side, outside recovery, in disagreement with its own key
 	// report, or naming a Pairing that is not that Receiver's.
 	ErrRetainedPairingsInvalid = errors.New("retained pairing keys invalid")
-	// ErrFreshIdentityRequired marks a recovery request without fresh owner
-	// verification.
-	ErrFreshIdentityRequired = errors.New("fresh identity verification required")
-	// ErrWeChatAuthorizationInvalid marks a recovery code the provider rejected.
-	ErrWeChatAuthorizationInvalid = errors.New("wechat authorization invalid")
-	// ErrQQAuthorizationInvalid marks a QQ recovery code the provider rejected.
-	ErrQQAuthorizationInvalid = errors.New("qq authorization invalid")
-	// ErrIdentityProvider marks a provider that could not answer.
-	ErrIdentityProvider = errors.New("identity provider failed")
 	// ErrCredentialMissing marks a subscription without a credential.
 	ErrCredentialMissing = errors.New("pairing credential missing")
 	// ErrCredentialInvalid marks a restricted credential that authorizes
@@ -318,12 +306,6 @@ var (
 	// ErrStorageUnavailable marks a required database operation that failed.
 	ErrStorageUnavailable = errors.New("storage unavailable")
 )
-
-// Provider verifies the fresh owner proof a recovery session requires through
-// the shared identity service.
-type Provider interface {
-	VerifyIdentity(ctx context.Context, proof identity.Proof) (IdentityProof, error)
-}
 
 // Authenticator resolves one Sender credential. The identity service
 // implements it, so the pairing domain reuses the credential rules of the
@@ -352,12 +334,6 @@ type DeliveryNotifier interface {
 	// control is best effort: a connection that can no longer carry it must
 	// neither delay nor prevent the closure.
 	DeviceRevoked(receiverID string)
-}
-
-// IdentityProof is one verified provider identity and the Account it belongs
-// to.
-type IdentityProof struct {
-	AccountID string
 }
 
 // Live reports whether a session may still accept relay traffic or

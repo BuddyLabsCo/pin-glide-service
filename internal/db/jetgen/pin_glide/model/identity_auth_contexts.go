@@ -13,12 +13,14 @@ import (
 
 // Transaction Data: short-lived OIDC proof contexts, clock on expires_at.
 type IdentityAuthContexts struct {
-	ID          string     `sql:"primary_key"` // Opaque Service-issued context identifier returned to the Sender.
-	NonceDigest string     // Digest of the nonce expected in the verified identity proof.
-	Purpose     string     // Operation that may consume this proof context.
-	ExpiresAt   time.Time  // Deadline for using this proof context.
-	ConsumedAt  *time.Time // Time the proof was consumed, or null while it remains unused.
-	AccountID   *string    // Account bound to an owner action.
-	SenderID    *string    // Acting Sender bound to an owner action.
-	DeviceID    *string    // Exact Device Registration targeted by revocation.
+	ID               string     `sql:"primary_key"` // Opaque Service-issued context identifier returned to the Sender.
+	NonceDigest      string     // Digest of the nonce expected in the verified identity proof.
+	Purpose          string     // Operation that may consume this proof context.
+	ExpiresAt        time.Time  // Deadline for using this proof context.
+	ConsumedAt       *time.Time // Time the proof was consumed, or null while it remains unused.
+	AccountID        *string    // Account bound to an owner action.
+	SenderID         *string    // Acting Sender bound to an owner action.
+	DeviceID         *string    // Exact Device Registration targeted by the owner action.
+	PairingSessionID *string    // Exact Pairing Session authorized by a Receiver recovery.
+	IssuedAt         *time.Time // Creation time of a recovery challenge.
 }

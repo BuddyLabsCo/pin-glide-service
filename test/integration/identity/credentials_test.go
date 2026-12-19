@@ -15,10 +15,10 @@ import (
 // row deletion.
 func TestSenderCredentialsEnforceScopeAndValidity(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-scope", identity.Identity{AppID: "wx-app", OpenID: "openid-scope"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-scope"}`)
+	environment.subjects["code-scope"] = "openid-scope"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-scope"}`)
 
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	ctx := context.Background()
 
 	for _, accepted := range []struct {

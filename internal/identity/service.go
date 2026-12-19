@@ -18,22 +18,13 @@ import (
 // over PostgreSQL.
 type Service struct {
 	pool                 *sql.DB
-	providers            map[ProviderKind]Provider
 	accountStatusLocks   [64]sync.Mutex
 	webhookNotifications sync.Map
 }
 
-// NewService composes the identity service on pool. A provider that is absent
-// reports a provider failure when its operation is invoked instead of preventing
-// process startup.
-func NewService(pool *sql.DB, providers ...Provider) *Service {
-	byKind := make(map[ProviderKind]Provider, len(providers))
-	for _, provider := range providers {
-		if provider != nil {
-			byKind[provider.Kind()] = provider
-		}
-	}
-	return &Service{pool: pool, providers: byKind}
+// NewService composes the identity service on pool.
+func NewService(pool *sql.DB) *Service {
+	return &Service{pool: pool}
 }
 
 // Authenticate resolves one raw credential to the Sender it authorizes for
@@ -314,42 +305,6 @@ func revokeForReuse(ctx context.Context, tx *sql.Tx, credential model.IdentityCr
 	return ErrRefreshReuse
 }
 
-// AccountFor verifies one fresh provider proof and resolves the Account it
-// belongs to. Unknown identities report the same outcome as invisible ones, so
-// a caller cannot confirm whether another Account holds one.
-func (s *Service) AccountFor(ctx context.Context, proof Proof) (string, error) {
-	verified, err := s.verify(ctx, proof)
-	if err != nil {
-		return "", err
-	}
-	account, err := findAccount(ctx, s.pool, verified)
-	if errors.Is(err, ErrSenderNotFound) {
-		return "", err
-	}
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrStorageUnavailable, err)
-	}
-	return account, nil
-}
-
-// verify selects the configured provider and rejects an adapter answer that
-// does not belong to the selected provider.
-func (s *Service) verify(ctx context.Context, proof Proof) (Identity, error) {
-	provider := s.providers[proof.Provider]
-	if provider == nil || proof.Code == "" {
-		return Identity{}, ErrIdentityProvider
-	}
-	verified, err := provider.Verify(ctx, proof.Code)
-	if err != nil {
-		return Identity{}, err
-	}
-	if verified.Provider != proof.Provider {
-		return Identity{}, fmt.Errorf("%w: provider answer belongs to %q",
-			ErrIdentityProvider, verified.Provider)
-	}
-	return verified, nil
-}
-
 // newBundle issues three independent credentials with the adopted lifetimes.
 func newBundle(accountID, senderID string, issuedAt time.Time) Bundle {
 	return Bundle{
@@ -370,12 +325,9 @@ func newValue() string {
 // isOutcome reports whether err already states a specific public outcome.
 func isOutcome(err error) bool {
 	for _, outcome := range []error{
-		ErrWeChatAuthorizationInvalid,
-		ErrQQAuthorizationInvalid,
-		ErrIdentityProvider,
+
 		ErrLoginIntegrationUnavailable,
-		ErrIdentityProofRequired,
-		ErrIdentityProofConflicting,
+
 		ErrSenderNotFound,
 		ErrSenderRevoked,
 		ErrCredentialMissing,

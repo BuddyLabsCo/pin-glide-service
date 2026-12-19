@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const sensitive = /^(?:authorization|token|refreshtoken|receivertoken|pairingtoken|api_?key|parent_?key|password|secret|wechatcode|qqcode)$/i;
+const sensitive = /^(?:authorization|token|idtoken|refreshtoken|receivertoken|pairingtoken|api_?key|parent_?key|password|secret|wechatcode|qqcode)$/i;
 const statuses = new Set(['passed', 'failed', 'blocked']);
 const evidenceTypes = new Set(['smoke', 'deterministic']);
 

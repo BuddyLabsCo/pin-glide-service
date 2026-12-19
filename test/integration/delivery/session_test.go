@@ -3,7 +3,7 @@
 // Package delivery_test exercises Delivery admission, live WSS forwarding,
 // Receipt correlation and retained results the way clients experience them:
 // HTTP and real WSS requests against the composed service, a disposable real
-// PostgreSQL holding the shipped schema, and fake WeChat and QQ boundaries.
+// PostgreSQL holding the shipped schema, and mocked Casdoor and QQ boundaries.
 package delivery_test
 
 import (
@@ -23,7 +23,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
-	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
@@ -37,12 +36,12 @@ const (
 	syntheticCiphertext = "AQIDBAUGBwgJCgsMDQ4PEBESExQ="
 )
 
-// environment is one composed service with its disposable database, faked
-// WeChat and QQ boundaries and registered Senders.
+// environment is one composed service with its disposable database, a mocked
+// Casdoor boundary and registered Senders.
 type environment struct {
-	casdoor     *fakecasdoor.Fake
-	service     *harness.Service
-	provider    *wechatfake.Fake
+	casdoor *fakecasdoor.Fake
+	service *harness.Service
+
 	pool        *sql.DB
 	postgres    *harness.Postgres
 	databaseURL string
@@ -67,21 +66,20 @@ func start(t *testing.T) *environment {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	provider := wechatfake.New()
 	channel := newControlledChannel()
 	casdoor := fakecasdoor.New(t)
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider}}
+	deps := api.Dependencies{}
 	casdoor.Configure(t, &deps)
 	return &environment{
-		casdoor:     casdoor,
-		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
-		provider:    provider,
+		casdoor: casdoor,
+		service: harness.StartServiceWithDependencies(t, postgres.DSN, deps),
+
 		pool:        pool,
 		postgres:    postgres,
 		databaseURL: postgres.DSN,
 		channel:     channel,
 		delivery: domain.NewService(pool, channel,
-			domain.NewAuthenticator(identity.NewService(pool, provider))),
+			domain.NewAuthenticator(identity.NewService(pool))),
 	}
 }
 
@@ -105,7 +103,7 @@ func (e *environment) restart(t *testing.T) {
 	if err := e.service.Stop(); err != nil {
 		t.Fatalf("stop the composed service: %v", err)
 	}
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{e.provider}}
+	deps := api.Dependencies{}
 	e.casdoor.Configure(t, &deps)
 	e.service = harness.StartServiceWithDependencies(t, e.databaseURL, deps)
 }
@@ -156,7 +154,7 @@ type deliveryView struct {
 func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
 	var issued bundle
-	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, nil, &issued)
+	harness.SignIn(t, e.service, e.casdoor, openID, nil, &issued)
 	return issued
 }
 
@@ -247,7 +245,7 @@ func (e *environment) request(t *testing.T, method, path, body, credential strin
 func (e *environment) revoke(t *testing.T, sender bundle, receiverID, openID string) {
 	t.Helper()
 
-	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	subject := harness.FixtureSubject(openID)
 	body := harness.OwnerProof(t, e.service, e.casdoor, sender.UserSession.Token, receiverID, subject, nil)
 	status, payload := e.request(t, http.MethodPost, "/v2/devices/"+receiverID+"/revoke",
 		body, sender.UserSession.Token)

@@ -19,6 +19,7 @@ type creation struct {
 // together with the raw B credential, which leaves the service only through
 // this result and only to the Receiver side.
 func (s *Service) Create(ctx context.Context, request CreateRequest, now time.Time) (Session, string, error) {
+	now = now.Truncate(time.Microsecond)
 	created := creation{}
 	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
 		var err error

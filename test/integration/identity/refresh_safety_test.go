@@ -31,7 +31,7 @@ func concurrentRefresh(environment *loginEnvironment, refreshToken, operationID 
 // concurrentLogin posts one login without using testing.T, so a test can race
 // it with another request.
 func concurrentLogin(t *testing.T, environment *loginEnvironment, body string) (int, []byte, error) {
-	body, _ = environment.prepareLogin(t, body)
+	body = environment.prepareLogin(t, body)
 	status, payload, _, err := concurrentPost(environment, loginPath, body, "")
 	return status, payload, err
 }
@@ -65,8 +65,8 @@ func concurrentPost(environment *loginEnvironment, path, body, bearer string) (i
 // exactly one commits and the recorded attempt supersedes the other.
 func TestRefreshConcurrentAttemptsCommitOnce(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-concurrent", identity.Identity{AppID: "wx-app", OpenID: "openid-concurrent"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-concurrent"}`)
+	environment.subjects["code-concurrent"] = "openid-concurrent"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-concurrent"}`)
 
 	const attempted = 2
 	statuses := make([]int, attempted)
@@ -123,14 +123,14 @@ func TestRefreshConcurrentAttemptsCommitOnce(t *testing.T) {
 // revoke the family the login authenticated.
 func TestRefreshCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-family", identity.Identity{AppID: "wx-app", OpenID: "openid-family"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-family"}`)
+	environment.subjects["code-family"] = "openid-family"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-family"}`)
 	replaced := refreshOK(t, environment, issued.Refresh.Token, "operation-old", 0)
 
 	// A fresh login restoring the same Sender replaces that family. The
 	// delayed retransmission of the old operation then presents a revoked
 	// token: it authorizes nothing and revokes nothing.
-	authenticated := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-family","senderId":"`+issued.SenderID+`"}`)
+	authenticated := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-family","senderId":"`+issued.SenderID+`"}`)
 	refreshFails(t, environment, issued.Refresh.Token, "operation-old", 1,
 		http.StatusUnauthorized, "credential_revoked")
 	refreshFails(t, environment, replaced.Refresh.Token, "operation-replaced", 0,
@@ -139,7 +139,7 @@ func TestRefreshCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 
 	// A renewal racing a fresh login serializes on the Sender, so only the
 	// authenticated family authorizes afterwards either way.
-	racing := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-family"}`)
+	racing := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-family"}`)
 	var wait sync.WaitGroup
 	var renewedStatus int
 	var renewedPayload []byte
@@ -155,7 +155,7 @@ func TestRefreshCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	go func() {
 		defer wait.Done()
 		status, payload, err := concurrentLogin(t, environment,
-			`{"deviceName":"Test Sender","wechatCode":"code-family","senderId":"`+racing.SenderID+`"}`)
+			`{"deviceName":"Test Sender","testIdentity":"code-family","senderId":"`+racing.SenderID+`"}`)
 		loginPayload = payload
 		switch {
 		case err != nil:
@@ -172,7 +172,7 @@ func TestRefreshCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 		t.Fatalf("racing login: %v", loginFailure)
 	}
 
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	ctx := context.Background()
 	fresh := decodeBundle(t, loginPayload)
 	if _, err := credentials.Authenticate(ctx, fresh.UserSession.Token, identity.ScopeUserSession); err != nil {
@@ -203,8 +203,8 @@ func TestRefreshCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 // back: the consumed token stays current and the same attempt can commit again.
 func TestRefreshRollsBackIssuanceWhenStorageFails(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-storage", identity.Identity{AppID: "wx-app", OpenID: "openid-storage"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-storage"}`)
+	environment.subjects["code-storage"] = "openid-storage"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-storage"}`)
 
 	environment.exec(t, `CREATE FUNCTION pin_glide.identity_credentials_test_reject() RETURNS trigger
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected credential storage failure'; END $$`)
@@ -228,8 +228,8 @@ func TestRefreshRollsBackIssuanceWhenStorageFails(t *testing.T) {
 func TestRefreshKeepsCredentialsOutOfDiagnostics(t *testing.T) {
 	var diagnostics bytes.Buffer
 	environment := startLoginWith(t, observability.NewLogger(&diagnostics, "integration"))
-	environment.provider.Accept("code-diagnostics", identity.Identity{AppID: "wx-app", OpenID: "openid-diagnostics"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-diagnostics"}`)
+	environment.subjects["code-diagnostics"] = "openid-diagnostics"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-diagnostics"}`)
 	rotated := refreshOK(t, environment, issued.Refresh.Token, "operation-diagnostics", 0)
 
 	logs := diagnostics.String()

@@ -28,14 +28,11 @@ const shutdownTimeout = 5 * time.Second
 
 // Dependencies are the external dependencies of one api run.
 type Dependencies struct {
-	Database *sql.DB
-	Logger   *slog.Logger
-	// IdentityProviders verify fresh identity proofs. WeChat and QQ adapters
-	// satisfy this boundary and tests substitute fakes by provider.
-	IdentityProviders []identity.Provider
-	LoginDiscovery    identity.LoginDiscovery
-	LoginVerifier     identity.LoginVerifier
-	CasdoorWebhook    *casdoor.WebhookSource
+	Database       *sql.DB
+	Logger         *slog.Logger
+	LoginDiscovery identity.LoginDiscovery
+	LoginVerifier  identity.LoginVerifier
+	CasdoorWebhook *casdoor.WebhookSource
 	// Bailian mints temporary provider credentials; the HTTP adapter satisfies
 	// it and tests substitute a fake at this external boundary.
 	Bailian model.Provider
@@ -56,10 +53,9 @@ func Serve(ctx context.Context, listener net.Listener, dependencies Dependencies
 		hub: wss.NewHub(),
 	}
 
-	identityService := identity.NewService(dependencies.Database, dependencies.IdentityProviders...)
+	identityService := identity.NewService(dependencies.Database)
 	pairingService := pairing.NewService(
 		dependencies.Database,
-		pairing.NewProvider(identityService),
 		pairing.NewAuthenticator(identityService),
 		pairing.NewSenderMutations(identityService),
 	)

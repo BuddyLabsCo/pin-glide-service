@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
 
@@ -22,47 +22,34 @@ func TestRecoveryRequiresTheOwningSendersFreshProof(t *testing.T) {
 	association, _ := environment.paired(t, owner, "Phone")
 	foreignAssociation, _ := environment.paired(t, foreign, "Foreign")
 
-	// A Sender of another Account cannot approve a replacement for a Receiver
-	// it does not own: the Receiver stays invisible to it, whichever proof it
-	// presents.
-	anonymous, restricted := environment.createRecovery(t, association.ReceiverID)
+	recovery, restricted := environment.createRecovery(t, association.ReceiverID)
 	if restricted == "" {
 		t.Fatal("the anonymous recovery session returned no restricted credential")
 	}
-	environment.provider.Accept("code-foreign-fresh", identity.Identity{AppID: "wx-app", OpenID: "openid-foreign-proof"})
-	status, _, payload := environment.claim(t, anonymous.SessionID, `{"wechatCode":"code-foreign-fresh"}`, foreign.UserSession.Token)
-	if status != http.StatusNotFound {
-		t.Errorf("foreign owner proof = %d, want 404: %s", status, payload)
-	} else if code := decodeProblem(t, payload).Code; code != "resource_not_found" {
-		t.Errorf("foreign owner proof code = %q, want resource_not_found", code)
+	for _, tc := range []struct {
+		name, credential, receiverID, sessionID string
+	}{
+		{"foreign Sender", foreign.UserSession.Token, association.ReceiverID, recovery.SessionID},
+		{"wrong Receiver", owner.UserSession.Token, foreignAssociation.ReceiverID, recovery.SessionID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, payload := environment.post(t, "/v2/auth/owner/init",
+				`{"operation":"recover_receiver","deviceId":"`+tc.receiverID+`","pairingSessionId":"`+tc.sessionID+`"}`, tc.credential)
+			if status != http.StatusNotFound || decodeProblem(t, payload).Code != "resource_not_found" {
+				t.Fatalf("owner challenge = %d, want resource_not_found: %s", status, payload)
+			}
+		})
 	}
-	environment.provider.Accept("code-owner-proxy", identity.Identity{AppID: "wx-app", OpenID: "openid-owner-proof"})
-	status, _, payload = environment.claim(t, anonymous.SessionID, `{"wechatCode":"code-owner-proxy"}`, foreign.UserSession.Token)
-	if status != http.StatusForbidden {
-		t.Errorf("proof of another Account's owner = %d, want 403: %s", status, payload)
-	} else if code := decodeProblem(t, payload).Code; code != "fresh_identity_required" {
-		t.Errorf("proof of another Account's owner code = %q, want fresh_identity_required", code)
+	challenge := harness.RecoveryChallenge(t, environment.service, owner.UserSession.Token, recovery.ReceiverID, recovery.SessionID)
+	proof := recoveryProof(t, environment, challenge, "openid-foreign-proof", nil)
+	status, _, payload := environment.claim(t, recovery.SessionID, proof, owner.UserSession.Token)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Errorf("foreign subject = %d, want credential_invalid: %s", status, payload)
 	}
-
-	// The owning Sender proves another Account instead of its own, which is not
-	// the fresh same-Account approval a replacement requires.
-	environment.provider.Accept("code-other-account", identity.Identity{AppID: "wx-app", OpenID: "openid-foreign-proof"})
-	status, _, payload = environment.claim(t, anonymous.SessionID, `{"wechatCode":"code-other-account"}`, owner.UserSession.Token)
-	if status != http.StatusForbidden {
-		t.Errorf("foreign proof of the owning Sender = %d, want 403: %s", status, payload)
-	} else if code := decodeProblem(t, payload).Code; code != "fresh_identity_required" {
-		t.Errorf("foreign proof code = %q, want fresh_identity_required", code)
-	}
-
-	// The owning Sender proves its own Account but still learns nothing about a
-	// Receiver that Account does not own.
-	notOwned, _ := environment.createRecovery(t, foreignAssociation.ReceiverID)
-	environment.provider.Accept("code-owner-fresh", identity.Identity{AppID: "wx-app", OpenID: "openid-owner-proof"})
-	status, _, payload = environment.claim(t, notOwned.SessionID, `{"wechatCode":"code-owner-fresh"}`, owner.UserSession.Token)
-	if status != http.StatusNotFound {
-		t.Errorf("recovery of another Account's Receiver = %d, want 404: %s", status, payload)
-	} else if code := decodeProblem(t, payload).Code; code != "resource_not_found" {
-		t.Errorf("invisible Receiver code = %q, want resource_not_found", code)
+	proof = recoveryProof(t, environment, challenge, "openid-owner-proof", nil)
+	status, _, payload = environment.claim(t, recovery.SessionID, proof, foreign.UserSession.Token)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Errorf("foreign Sender = %d, want credential_invalid: %s", status, payload)
 	}
 
 	// An unknown Receiver is invisible at creation as well.
@@ -95,7 +82,7 @@ func TestRecoveryReportsAreModeAndSideSpecific(t *testing.T) {
 	}
 
 	recovery, restricted := environment.createRecovery(t, association.ReceiverID)
-	environment.claimRecovery(t, recovery.SessionID, "code-reports-approval", "openid-reports", owner)
+	environment.claimRecovery(t, recovery, "openid-reports", owner)
 
 	// Only the Receiver side holds the local key store, and it must state a set
 	// that agrees with its own report.
@@ -136,7 +123,7 @@ func TestRecoverySupersedesAnOlderGrantAndRetransmitsOnce(t *testing.T) {
 
 	stale, staleToken := environment.readySession(t, owner)
 	recovery, restricted := environment.approvedRecovery(t, owner, stale.ReceiverID,
-		"code-supersede-approval", "openid-supersede", stale.PairingID)
+		"openid-supersede", stale.PairingID)
 	status, first, payload := environment.redeem(t, recovery.SessionID, restricted, "op-supersede", 0)
 	if status != http.StatusOK {
 		t.Fatalf("recovery redemption status = %d: %s", status, payload)
@@ -182,9 +169,9 @@ func TestRecoveryIssuanceKeepsTheNewerGeneration(t *testing.T) {
 
 	association, original := environment.paired(t, owner, "Phone")
 	older, olderToken := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"code-order-first", "openid-order", association.PairingID)
+		"openid-order", association.PairingID)
 	newer, newerToken := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"code-order-second", "openid-order", association.PairingID)
+		"openid-order", association.PairingID)
 
 	status, first, payload := environment.redeem(t, older.SessionID, olderToken, "op-order-older", 0)
 	if status != http.StatusOK {
@@ -238,7 +225,7 @@ WHERE id = $2`, issuing.SessionID, delayed.SessionID)
 
 	// The delayed session has not even been claimed when the other one issues,
 	// so nothing but the ordering of that issuance can refuse it afterwards.
-	environment.claimRecovery(t, issuing.SessionID, "code-instant-issuing", "openid-instant", owner)
+	environment.claimRecovery(t, issuing, "openid-instant", owner)
 	if status, _, payload := environment.reportRecovery(t, issuing.SessionID, owner.UserSession.Token,
 		`{"keyConfirmation":"confirmed"}`); status != http.StatusOK {
 		t.Fatalf("Sender recovery report = %d, want 200: %s", status, payload)
@@ -252,7 +239,7 @@ WHERE id = $2`, issuing.SessionID, delayed.SessionID)
 		t.Fatalf("redemption of the same-instant grant = %d, want 200: %s", status, payload)
 	}
 
-	environment.claimRecovery(t, delayed.SessionID, "code-instant-delayed", "openid-instant", owner)
+	environment.claimRecovery(t, delayed, "openid-instant", owner)
 	if status, _, payload := environment.reportRecovery(t, delayed.SessionID, owner.UserSession.Token,
 		`{"keyConfirmation":"confirmed"}`); status != http.StatusOK {
 		t.Fatalf("delayed Sender recovery report = %d, want 200: %s", status, payload)
@@ -290,7 +277,7 @@ func TestRecoveryExpiryKeepsPreservedAssociationsAndStaysAvailable(t *testing.T)
 
 	association, issued := environment.paired(t, owner, "Phone")
 	expired, expiredToken := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"code-expiry-approval", "openid-expiry", association.PairingID)
+		"openid-expiry", association.PairingID)
 	environment.exec(t, `UPDATE pin_glide.pairing_sessions SET expires_at = now() - interval '1 second' WHERE id = $1`,
 		expired.SessionID)
 
@@ -309,7 +296,7 @@ func TestRecoveryExpiryKeepsPreservedAssociationsAndStaysAvailable(t *testing.T)
 	// The owner approves recovery again and replaces the credential it never
 	// received.
 	later, laterToken := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"code-expiry-later", "openid-expiry", association.PairingID)
+		"openid-expiry", association.PairingID)
 	status, replacement, payload := environment.redeem(t, later.SessionID, laterToken, "op-later-recovery", 0)
 	if status != http.StatusOK {
 		t.Fatalf("later recovery redemption = %d, want 200: %s", status, payload)
@@ -330,7 +317,7 @@ func TestRecoveryAtTheReceiverLimitNeedsNoSixthSlot(t *testing.T) {
 	environment.reserveSlots(t, owner, 4)
 
 	recovery, restricted := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"code-limit-approval", "openid-limit", association.PairingID)
+		"openid-limit", association.PairingID)
 	status, replacement, payload := environment.redeem(t, recovery.SessionID, restricted, "op-limit", 0)
 	if status != http.StatusOK {
 		t.Fatalf("recovery at the Receiver limit = %d, want 200: %s", status, payload)
@@ -356,7 +343,7 @@ func TestRecoveryRedemptionAndOldUpgradeCommitOneGeneration(t *testing.T) {
 
 	association, issued := environment.paired(t, owner, "Phone")
 	recovery, restricted := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"code-upgrade-race-approval", "openid-upgrade-race", association.PairingID)
+		"openid-upgrade-race", association.PairingID)
 
 	// The superseded credential's handshake races the redemption replacing it.
 	type upgrade struct {

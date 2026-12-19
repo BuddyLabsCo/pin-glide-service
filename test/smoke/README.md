@@ -165,11 +165,9 @@ node test/smoke/installation/published-install.mjs --integration-ready --from 0.
 
 ## Explicit exclusions
 
-Unattended smoke does not obtain real QQ or WeChat authorization codes. It does
-not claim successful fresh-provider login, login-family replacement, owner-proof
-Sender or Receiver device-security revocation, or owner-proof `recover_receiver`
-as deployed passes. The selected deterministic tests cover those business paths
-with provider fakes.
+The Go integration tests exercise Casdoor login, credential family replacement,
+device revocation and Receiver recovery with signed test tokens. The unattended
+smoke journey excludes Casdoor browser authentication and fresh owner proof.
 
 Platform cryptography, key storage, QR scanning, Android and Windows UI behavior,
 popup, clipboard, and shortcut verification remain client work. Performance and

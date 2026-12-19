@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS pin_glide.identity_auth_contexts (
     account_id text,
     sender_id text,
     device_id text,
+    pairing_session_id text,
+    issued_at timestamptz,
     CONSTRAINT pk_identity_auth_contexts PRIMARY KEY (id),
     CONSTRAINT chk_identity_auth_contexts_purpose CHECK (
         (
@@ -14,12 +16,24 @@ CREATE TABLE IF NOT EXISTS pin_glide.identity_auth_contexts (
             AND account_id IS NULL
             AND sender_id IS NULL
             AND device_id IS NULL
+            AND pairing_session_id IS NULL
+            AND issued_at IS NULL
         )
         OR (
             purpose = 'revoke_device'
             AND account_id IS NOT NULL
             AND sender_id IS NOT NULL
             AND device_id IS NOT NULL
+            AND pairing_session_id IS NULL
+            AND issued_at IS NULL
+        )
+        OR (
+            purpose = 'recover_receiver'
+            AND account_id IS NOT NULL
+            AND sender_id IS NOT NULL
+            AND device_id IS NOT NULL
+            AND pairing_session_id IS NOT NULL
+            AND issued_at IS NOT NULL
         )
     )
 );
@@ -48,4 +62,8 @@ IS 'Account bound to an owner action.';
 COMMENT ON COLUMN pin_glide.identity_auth_contexts.sender_id
 IS 'Acting Sender bound to an owner action.';
 COMMENT ON COLUMN pin_glide.identity_auth_contexts.device_id
-IS 'Exact Device Registration targeted by revocation.';
+IS 'Exact Device Registration targeted by the owner action.';
+COMMENT ON COLUMN pin_glide.identity_auth_contexts.pairing_session_id
+IS 'Exact Pairing Session authorized by a Receiver recovery.';
+COMMENT ON COLUMN pin_glide.identity_auth_contexts.issued_at
+IS 'Creation time of a recovery challenge.';

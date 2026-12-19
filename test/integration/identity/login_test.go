@@ -2,7 +2,7 @@
 
 // Package identity_test exercises Sender login the way a client experiences it:
 // HTTP requests against the composed service, a disposable real PostgreSQL
-// holding the shipped schema, and a fake WeChat boundary.
+// holding the shipped schema, and a mocked Casdoor boundary.
 package identity_test
 
 import (
@@ -23,8 +23,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
-	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
-	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
@@ -72,13 +70,12 @@ type problem struct {
 }
 
 // loginEnvironment is one composed service with its disposable database and
-// faked WeChat and QQ boundaries.
+// a mocked Casdoor boundary.
 type loginEnvironment struct {
 	casdoor  *fakecasdoor.Fake
 	postgres *harness.Postgres
 	service  *harness.Service
-	provider *wechatfake.Fake
-	qq       *qqfake.Fake
+	subjects map[string]string
 	pool     *sql.DB
 }
 
@@ -93,19 +90,6 @@ func startLogin(t *testing.T) *loginEnvironment {
 func startLoginWith(t *testing.T, logger *slog.Logger) *loginEnvironment {
 	t.Helper()
 
-	provider := wechatfake.New()
-	qqProvider := qqfake.New()
-	environment := startLoginWithProviders(t, logger, provider, qqProvider)
-	environment.provider = provider
-	environment.qq = qqProvider
-	return environment
-}
-
-// startLoginWithProviders composes only the identity boundaries a test needs,
-// so provider absence remains observable.
-func startLoginWithProviders(t *testing.T, logger *slog.Logger, providers ...identity.Provider) *loginEnvironment {
-	t.Helper()
-
 	postgres := harness.StartPostgres(t)
 	postgres.ApplySchema(t, "pin_glide")
 
@@ -116,63 +100,53 @@ func startLoginWithProviders(t *testing.T, logger *slog.Logger, providers ...ide
 	t.Cleanup(func() { _ = pool.Close() })
 
 	casdoor := fakecasdoor.New(t)
-	deps := api.Dependencies{IdentityProviders: providers, Logger: logger}
+	deps := api.Dependencies{Logger: logger}
 	casdoor.Configure(t, &deps)
 	return &loginEnvironment{
 		casdoor: casdoor, postgres: postgres, service: harness.StartServiceWithDependencies(t, postgres.DSN, deps),
-		pool: pool,
+		pool: pool, subjects: make(map[string]string),
 	}
 }
 
 // login posts one raw body and returns the status, payload and headers.
 func (e *loginEnvironment) login(t *testing.T, body string) (int, []byte, http.Header) {
 	t.Helper()
-	body, legacy := e.prepareLogin(t, body)
-	status, payload, headers := post(t, e, loginPath, body)
-	if status == http.StatusOK && legacy.Provider != "" {
-		e.service.BindLegacyProof(t, decodeBundle(t, payload).AccountID, legacy)
-	}
-	return status, payload, headers
+	return post(t, e, loginPath, e.prepareLogin(t, body))
 }
 
-// prepareLogin translates synthetic identity labels used by the credential and
-// legacy owner-proof fixtures into a signed Casdoor login request.
-func (e *loginEnvironment) prepareLogin(t *testing.T, input string) (string, identity.Identity) {
+// prepareLogin replaces a test identity label with a signed Casdoor proof.
+func (e *loginEnvironment) prepareLogin(t *testing.T, input string) string {
 	t.Helper()
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(input), &fields); err != nil {
-		return input, identity.Identity{}
+		return input
 	}
-	for field, provider := range map[string]identity.Provider{"wechatCode": e.provider, "qqCode": e.qq} {
-		codeJSON, ok := fields[field]
-		if !ok {
-			continue
-		}
-		delete(fields, field)
-		var code string
-		_ = json.Unmarshal(codeJSON, &code)
-		verified, _ := provider.Verify(t.Context(), code)
-		challenge, err := harness.LoginChallenge(t.Context(), e.service)
-		if err != nil {
-			t.Fatal(err)
-		}
-		idToken := ""
-		if code != "" {
-			subject := harness.FixtureSubject(string(verified.Provider), verified.AppID, verified.OpenID)
-			if verified.Provider == "" {
-				subject = "unrecognized-fixture-identity"
-			}
-			idToken = e.casdoor.IDToken(t, subject, challenge.Nonce, nil)
-		}
-		fields["contextId"], _ = json.Marshal(challenge.ContextID)
-		fields["idToken"], _ = json.Marshal(idToken)
-		body, err := json.Marshal(fields)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(body), verified
+	labelJSON, ok := fields["testIdentity"]
+	if !ok {
+		return input
 	}
-	return input, identity.Identity{}
+	delete(fields, "testIdentity")
+	var label string
+	if err := json.Unmarshal(labelJSON, &label); err != nil {
+		t.Fatal(err)
+	}
+	challenge, err := harness.LoginChallenge(t.Context(), e.service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idToken := ""
+	if subject, ok := e.subjects[label]; ok {
+		idToken = e.casdoor.IDToken(t, harness.FixtureSubject(subject), challenge.Nonce, nil)
+	} else if label != "" {
+		idToken = "invalid-fixture-token"
+	}
+	fields["contextId"], _ = json.Marshal(challenge.ContextID)
+	fields["idToken"], _ = json.Marshal(idToken)
+	body, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }
 
 // loginOK requires a successful login and checks it against the accepted
@@ -260,18 +234,18 @@ func (e *loginEnvironment) count(t *testing.T, query string, args ...any) int64 
 // every documented failure without confirming another Account's registrations.
 func TestCasdoorLoginRegistersAndRestoresSenderInstallations(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-first", identity.Identity{AppID: "wx-app", OpenID: "openid-a"})
-	environment.provider.Accept("code-second", identity.Identity{AppID: "wx-app", OpenID: "openid-a"})
-	environment.provider.Accept("code-other", identity.Identity{AppID: "wx-app", OpenID: "openid-b"})
-	environment.provider.Accept("code-revoked", identity.Identity{AppID: "wx-app", OpenID: "openid-revoked"})
+	environment.subjects["code-first"] = "openid-a"
+	environment.subjects["code-second"] = "openid-a"
+	environment.subjects["code-other"] = "openid-b"
+	environment.subjects["code-revoked"] = "openid-revoked"
 
 	// A login without a saved Sender ID registers this installation.
-	first := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-first"}`)
+	first := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-first"}`)
 	assertIssuedFamily(t, first, time.Now().UTC())
 
 	// The same Account logging in from another installation gets its own
 	// Sender ID, not the first one.
-	second := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-second"}`)
+	second := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-second"}`)
 	if second.AccountID != first.AccountID {
 		t.Errorf("Account mapping: second login account = %q, want %q", second.AccountID, first.AccountID)
 	}
@@ -281,14 +255,14 @@ func TestCasdoorLoginRegistersAndRestoresSenderInstallations(t *testing.T) {
 
 	// A fresh same-Account login restoring the saved ID replaces that Sender's
 	// credential family: the delayed old family cannot authorize afterwards.
-	restored := environment.loginOK(t, `{"deviceName":"  Restored Sender  ","wechatCode":"code-first","senderId":"`+first.SenderID+`"}`)
+	restored := environment.loginOK(t, `{"deviceName":"  Restored Sender  ","testIdentity":"code-first","senderId":"`+first.SenderID+`"}`)
 	if restored.AccountID != first.AccountID || restored.SenderID != first.SenderID {
 		t.Errorf("restore = %+v, want account %q and sender %q", restored, first.AccountID, first.SenderID)
 	}
 	if restored.UserSession.Token == first.UserSession.Token || restored.Refresh.Token == first.Refresh.Token {
 		t.Error("fresh login reused a previous family credential")
 	}
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	if _, err := credentials.Authenticate(context.Background(), first.UserSession.Token, identity.ScopeUserSession); err == nil {
 		t.Error("the replaced family still authorizes management")
 	}
@@ -317,21 +291,21 @@ func TestCasdoorLoginRegistersAndRestoresSenderInstallations(t *testing.T) {
 
 	// Another Account cannot see or take over the registration, and an unknown
 	// ID stays resource_not_found.
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-other","senderId":"`+first.SenderID+`"}`, http.StatusNotFound)
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-first","senderId":"sender-that-never-existed"}`, http.StatusNotFound)
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":"code-other","senderId":"`+first.SenderID+`"}`, http.StatusNotFound)
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":"code-first","senderId":"sender-that-never-existed"}`, http.StatusNotFound)
 
 	// An owned, permanently security-revoked registration is refused and
 	// never recreated.
-	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoked"}`)
+	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-revoked"}`)
 	environment.exec(t, `UPDATE pin_glide.identity_sender_registrations SET state = 'revoked', revoked_at = now() WHERE id = $1`, revoked.SenderID)
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-revoked","senderId":"`+revoked.SenderID+`"}`, http.StatusConflict)
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":"code-revoked","senderId":"`+revoked.SenderID+`"}`, http.StatusConflict)
 
 	// Whole-request failures and provider outcomes keep their documented
 	// status and code.
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":""}`, http.StatusUnprocessableEntity)
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":""}`, http.StatusUnprocessableEntity)
 	environment.loginFails(t, `{"deviceName":"Test Sender","senderId":"sender-x"}`, http.StatusUnprocessableEntity)
 	environment.loginFails(t, `not json`, http.StatusBadRequest)
-	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-that-was-never-issued"}`, http.StatusUnauthorized)
+	environment.loginFails(t, `{"deviceName":"Test Sender","testIdentity":"code-that-was-never-issued"}`, http.StatusUnauthorized)
 }
 
 // A storage failure inside the login transaction must roll the whole
@@ -340,7 +314,7 @@ func TestCasdoorLoginRegistersAndRestoresSenderInstallations(t *testing.T) {
 // answers again.
 func TestCasdoorLoginRollsBackWhenCredentialStorageFails(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-rollback", identity.Identity{AppID: "wx-app", OpenID: "openid-rollback"})
+	environment.subjects["code-rollback"] = "openid-rollback"
 
 	rejectCredentials := `CREATE FUNCTION pin_glide.identity_credentials_test_reject() RETURNS trigger
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected credential storage failure'; END $$`
@@ -349,7 +323,7 @@ func TestCasdoorLoginRollsBackWhenCredentialStorageFails(t *testing.T) {
 		BEFORE INSERT ON pin_glide.identity_credentials
 		FOR EACH ROW EXECUTE FUNCTION pin_glide.identity_credentials_test_reject()`)
 
-	body, _ := environment.prepareLogin(t, `{"deviceName":"Test Sender","wechatCode":"code-rollback"}`)
+	body := environment.prepareLogin(t, `{"deviceName":"Test Sender","testIdentity":"code-rollback"}`)
 	environment.loginFails(t, body, http.StatusServiceUnavailable)
 	if count := environment.count(t, `SELECT count(*) FROM pin_glide.identity_accounts
 		WHERE issuer IS NOT NULL`); count != 0 {

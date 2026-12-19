@@ -3,8 +3,7 @@
 // Package pairing_test exercises Pairing Session creation, Sender
 // authorization and the restricted pairing channel the way a client
 // experiences them: HTTP and real WSS requests against the composed service, a
-// disposable real PostgreSQL holding the shipped schema, and faked WeChat and
-// QQ boundaries.
+// disposable real PostgreSQL holding the shipped schema, and a mocked Casdoor boundary.
 package pairing_test
 
 import (
@@ -20,25 +19,21 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
-	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
-	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
 
-// environment is one composed service with its disposable database, faked
-// WeChat and QQ boundaries and registered Senders.
+// environment is one composed service with its disposable database, a mocked
+// Casdoor boundary and registered Senders.
 type environment struct {
 	casdoor *fakecasdoor.Fake
 	service *harness.Service
 	// databaseURL is the disposable database the composed service uses, which a
 	// test restarting the service composes the next process against.
 	databaseURL string
-	provider    *wechatfake.Fake
-	qq          *qqfake.Fake
-	pool        *sql.DB
+
+	pool *sql.DB
 	// postgres is the disposable instance itself, which a test stopping the
 	// database deliberately owns before harness cleanup runs.
 	postgres *harness.Postgres
@@ -62,19 +57,16 @@ func startWithLogger(t *testing.T, logger *slog.Logger) *environment {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	provider := wechatfake.New()
-	qqProvider := qqfake.New()
 	casdoor := fakecasdoor.New(t)
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}, Logger: logger}
+	deps := api.Dependencies{Logger: logger}
 	casdoor.Configure(t, &deps)
 	return &environment{
 		casdoor:     casdoor,
 		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
 		databaseURL: postgres.DSN,
-		provider:    provider,
-		qq:          qqProvider,
-		pool:        pool,
-		postgres:    postgres,
+
+		pool:     pool,
+		postgres: postgres,
 	}
 }
 
@@ -93,7 +85,7 @@ func (e *environment) stopDatabase(t *testing.T) {
 func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
 	var issued bundle
-	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, nil, &issued)
+	harness.SignIn(t, e.service, e.casdoor, openID, nil, &issued)
 	return issued
 }
 

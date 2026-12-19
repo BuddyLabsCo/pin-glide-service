@@ -13,12 +13,14 @@ test('smoke evidence redacts every raw credential before serialization', () => {
     requestId: 'request-1',
     details: {
       token: secret,
+      idToken: 'signed-fixture-proof',
       reflected: `prefix-${secret}-suffix`,
       nested: [{ authorization: `Bearer ${secret}` }],
     },
   });
   const serialized = JSON.stringify(evidence.report());
   assert(!serialized.includes(secret));
+  assert(!serialized.includes('signed-fixture-proof'));
   assert.match(serialized, /REDACTED/);
   assert.equal(evidence.report().scenarios[0].status, 'passed');
   assert.equal(evidence.report().scenarios[0].evidenceType, 'smoke');

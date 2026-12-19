@@ -2,7 +2,7 @@
 
 // Package pairing_test exercises Receiver credential recovery the way a client
 // experiences it: HTTP and real WSS requests against the composed service, a
-// disposable real PostgreSQL holding the shipped schema, and a fake WeChat
+// disposable real PostgreSQL holding the shipped schema, and a mocked Casdoor
 // boundary.
 package pairing_test
 
@@ -13,17 +13,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
 
 // claimRecovery claims one recovery session with the approving Sender's
 // management credential and one fresh owner proof for that Sender's Account.
-func (e *environment) claimRecovery(t *testing.T, sessionID, code, openID string, sender bundle) sessionView {
+func (e *environment) claimRecovery(t *testing.T, session sessionView, label string, sender bundle) sessionView {
 	t.Helper()
 
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-	status, claimed, payload := e.claim(t, sessionID, `{"wechatCode":"`+code+`"}`, sender.UserSession.Token)
+	credential := sender.UserSession.Token
+	challenge := harness.RecoveryChallenge(t, e.service, credential, session.ReceiverID, session.SessionID)
+	proof := recoveryProof(t, e, challenge, label, nil)
+	status, claimed, payload := e.claim(t, session.SessionID, proof, credential)
 	if status != http.StatusOK {
 		t.Fatalf("recovery claim status = %d: %s", status, payload)
 	}
@@ -62,11 +64,11 @@ func retainedReport(pairingIDs ...string) string {
 // approvedRecovery drives one recovery to credential_ready: the approving
 // Sender confirms the key it still holds and the Receiver side reports the
 // Pairing IDs it kept.
-func (e *environment) approvedRecovery(t *testing.T, sender bundle, receiverID, code, openID string, retained ...string) (sessionView, string) {
+func (e *environment) approvedRecovery(t *testing.T, sender bundle, receiverID, label string, retained ...string) (sessionView, string) {
 	t.Helper()
 
 	recovery, restricted := e.createRecovery(t, receiverID)
-	e.claimRecovery(t, recovery.SessionID, code, openID, sender)
+	e.claimRecovery(t, recovery, label, sender)
 
 	if status, _, payload := e.reportRecovery(t, recovery.SessionID, sender.UserSession.Token,
 		`{"keyConfirmation":"confirmed"}`); status != http.StatusOK {
@@ -116,7 +118,7 @@ func TestRecoveryReplacesTheCredentialAndPreservesRetainedAssociations(t *testin
 	superseded := receiverConnected(t, environment, issued.ReceiverToken)
 
 	recovery, restricted := environment.approvedRecovery(t, sender, association.ReceiverID,
-		"code-recovery-approval", "openid-recovery", association.PairingID)
+		"openid-recovery", association.PairingID)
 	if recovery.PairingID != "" {
 		t.Errorf("recovery session reserved Pairing %q, want none", recovery.PairingID)
 	}
@@ -182,7 +184,7 @@ func TestRecoveryRemovesLostKeysAndSparesUnrelatedReceivers(t *testing.T) {
 	environment.attach(t, second, shared.ReceiverID, sharedCredential.ReceiverToken)
 
 	recovery, restricted := environment.approvedRecovery(t, owner, lost.ReceiverID,
-		"code-owner-approval", "openid-owner")
+		"openid-owner")
 	if status, _, payload := environment.redeem(t, recovery.SessionID, restricted, "op-lost", 0); status != http.StatusOK {
 		t.Fatalf("recovery redemption status = %d: %s", status, payload)
 	}
@@ -226,7 +228,7 @@ func TestRecoveryPreservesOnlyThePairingsTheReceiverStillHolds(t *testing.T) {
 	secondAssociation := environment.attach(t, second, ownerAssociation.ReceiverID, issued.ReceiverToken)
 
 	recovery, restricted := environment.approvedRecovery(t, owner, ownerAssociation.ReceiverID,
-		"code-mixed-approval", "openid-mixed", secondAssociation.PairingID)
+		"openid-mixed", secondAssociation.PairingID)
 	if status, _, payload := environment.redeem(t, recovery.SessionID, restricted, "op-mixed", 0); status != http.StatusOK {
 		t.Fatalf("recovery redemption status = %d: %s", status, payload)
 	}
@@ -258,7 +260,7 @@ func TestRecoveryRemovesTheApproversOwnLostKey(t *testing.T) {
 	secondAssociation := environment.attach(t, second, ownerAssociation.ReceiverID, issued.ReceiverToken)
 
 	recovery, restricted := environment.createRecovery(t, ownerAssociation.ReceiverID)
-	environment.claimRecovery(t, recovery.SessionID, "code-lost-key-approval", "openid-lost-key", owner)
+	environment.claimRecovery(t, recovery, "openid-lost-key", owner)
 	if status, _, payload := environment.reportRecovery(t, recovery.SessionID, owner.UserSession.Token,
 		`{"keyConfirmation":"not_available"}`); status != http.StatusOK {
 		t.Fatalf("Sender missing-key report = %d, want 200: %s", status, payload)
@@ -311,7 +313,7 @@ func TestRecoveryCancelsUnfinishedWorkForLostKeys(t *testing.T) {
 	}
 
 	recovery, restricted := environment.approvedRecovery(t, owner, ownerAssociation.ReceiverID,
-		"code-lost-work-approval", "openid-lost-work", ownerAssociation.PairingID)
+		"openid-lost-work", ownerAssociation.PairingID)
 	if status, _, payload := environment.redeem(t, recovery.SessionID, restricted, "op-lost-work", 0); status != http.StatusOK {
 		t.Fatalf("recovery redemption = %d, want 200: %s", status, payload)
 	}

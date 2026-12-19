@@ -3,7 +3,7 @@
 // Package pairing_test exercises Pairing Session creation, Sender
 // authorization and the restricted pairing channel the way a client
 // experiences them: HTTP and real WSS requests against the composed service, a
-// disposable real PostgreSQL holding the shipped schema, and a fake WeChat
+// disposable real PostgreSQL holding the shipped schema, and a mocked Casdoor
 // boundary.
 package pairing_test
 
@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"sync"
 	"testing"
-
-	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
 
 // reserveSlots claims one new_receiver session for each of count distinct
@@ -55,18 +53,15 @@ func TestPairingCapacityIsAtomicAndReleasesOnCancellation(t *testing.T) {
 	// An existing Receiver consumes no second slot. Recovery reserves no
 	// association at all, so the repeated Receiver stays one of the four, and
 	// the fresh owner proof its claim requires is what approves the replacement.
-	environment.provider.Accept("code-recover", identity.Identity{AppID: "wx-app", OpenID: "openid-capacity"})
 	recovery, restricted := environment.createRecovery(t, first.ReceiverID)
 	if restricted == "" {
 		t.Error("recovery session returned no restricted credential for its receiver side")
 	}
-	if status, _, payload := environment.claim(t, recovery.SessionID, `{}`, sender.UserSession.Token); status != http.StatusForbidden {
-		t.Errorf("recovery claim without fresh owner proof = %d, want 403: %s", status, payload)
+	if status, _, payload := environment.claim(t, recovery.SessionID, `{}`, sender.UserSession.Token); status != http.StatusUnauthorized {
+		t.Errorf("recovery claim without fresh owner proof = %d, want 401: %s", status, payload)
 	}
-	if status, claimed, payload := environment.claim(t, recovery.SessionID,
-		`{"wechatCode":"code-recover"}`, sender.UserSession.Token); status != http.StatusOK {
-		t.Fatalf("recovery claim status = %d: %s", status, payload)
-	} else if claimed.ReceiverID != first.ReceiverID || claimed.PairingID != "" {
+	claimed := environment.claimRecovery(t, recovery, "openid-capacity", sender)
+	if claimed.ReceiverID != first.ReceiverID || claimed.PairingID != "" {
 		t.Errorf("recovery claim = %+v, want the existing Receiver without a new Pairing", claimed)
 	}
 	if count := environment.count(t, `SELECT count(*) FROM pin_glide.pairing_pairings WHERE sender_id = $1`, sender.SenderID); count != 4 {

@@ -9,57 +9,75 @@ import (
 	"time"
 )
 
-// InitDeviceRevocation binds a five-minute owner challenge to M and one device.
-func (s *Service) InitDeviceRevocation(ctx context.Context, credential, deviceID string, discovery LoginDiscovery) (challenge LoginChallenge, err error) {
-	defer func() { err = ownerStorageError(err) }()
+// OwnerTarget identifies a device revocation or, when SessionID is present,
+// the Receiver and Pairing Session of a recovery.
+type OwnerTarget struct {
+	DeviceID  string
+	SessionID string
+}
+
+// InitOwner binds a fresh challenge to M and the exact owner operation.
+func (s *Service) InitOwner(ctx context.Context, credential string, target OwnerTarget, discovery LoginDiscovery,
+	recoveryDeadline func(context.Context, *sql.Tx, string, OwnerTarget) (time.Time, error),
+) (LoginChallenge, error) {
 	senderID, err := s.Authenticate(ctx, credential, ScopeUserSession)
 	if err != nil {
 		return LoginChallenge{}, err
 	}
-	if strings.ContainsRune(deviceID, '\x00') {
+	if strings.ContainsRune(target.DeviceID, '\x00') || strings.ContainsRune(target.SessionID, '\x00') {
 		return LoginChallenge{}, ErrSenderNotFound
 	}
-	challenge, err = newLoginChallenge(ctx, discovery)
+	challenge, err := newLoginChallenge(ctx, discovery)
 	if err != nil {
 		return LoginChallenge{}, err
 	}
 
 	tx, err := s.pool.BeginTx(ctx, nil)
 	if err != nil {
-		return LoginChallenge{}, err
+		return LoginChallenge{}, ownerStorageError(err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	accountID, err := lockOwnerAccount(ctx, tx, senderID)
 	if err != nil {
-		return LoginChallenge{}, err
+		return LoginChallenge{}, ownerStorageError(err)
 	}
 	if _, err := s.AuthenticateTx(ctx, tx, credential, ScopeUserSession); err != nil {
 		return LoginChallenge{}, err
 	}
-	if err := insertDeviceRevocationContext(ctx, tx, challenge, accountID, senderID, deviceID); err != nil {
-		return LoginChallenge{}, err
+	issuedAt := challenge.ExpiresAt.Add(-loginContextLifetime)
+	if target.SessionID != "" {
+		deadline, err := recoveryDeadline(ctx, tx, senderID, target)
+		if err != nil {
+			// The Pairing domain supplies the public outcome for a rejected target.
+			return LoginChallenge{}, err
+		}
+		if deadline.Before(challenge.ExpiresAt) {
+			challenge.ExpiresAt = deadline
+		}
 	}
-	return challenge, tx.Commit()
+	if err := insertOwnerContext(ctx, tx, challenge, issuedAt, accountID, senderID, target); err != nil {
+		return LoginChallenge{}, ownerStorageError(err)
+	}
+	return challenge, ownerStorageError(tx.Commit())
 }
 
-// CompleteDeviceRevocation verifies owner proof before entering the cleanup
-// transaction. Revoke calls consume inside that transaction after taking its
-// cleanup locks and before committing.
-func (s *Service) CompleteDeviceRevocation(ctx context.Context, credential, deviceID, contextID, idToken string,
+// CompleteOwner verifies the proof before the action starts its transaction.
+// The action consumes the context inside that transaction before committing.
+func (s *Service) CompleteOwner(ctx context.Context, credential string, target OwnerTarget, contextID, idToken string,
 	verifier LoginVerifier, disable DisableAccount,
-	revoke func(ctx context.Context, senderID, accountID, deviceID string, consume func(*sql.Tx) error) error,
+	act func(ctx context.Context, senderID, accountID string, consume func(*sql.Tx) error) error,
 ) error {
 	senderID, err := s.Authenticate(ctx, credential, ScopeUserSession)
 	if err != nil {
 		return err
 	}
-	if strings.ContainsRune(contextID, '\x00') || strings.ContainsRune(deviceID, '\x00') {
+	if strings.ContainsRune(contextID, '\x00') || strings.ContainsRune(target.DeviceID, '\x00') || strings.ContainsRune(target.SessionID, '\x00') {
 		return ErrCredentialInvalid
 	}
 	if verifier == nil || disable == nil {
 		return ErrLoginIntegrationUnavailable
 	}
-	binding, err := readDeviceRevocationContext(ctx, s.pool, contextID, senderID, deviceID)
+	binding, err := readOwnerContext(ctx, s.pool, contextID, senderID, target)
 	if err != nil {
 		return ownerStorageError(err)
 	}
@@ -68,9 +86,8 @@ func (s *Service) CompleteDeviceRevocation(ctx context.Context, credential, devi
 		return err
 	}
 	// A whole-second auth_time must establish that authentication followed challenge creation.
-	issuedAt := binding.expiresAt.Add(-loginContextLifetime)
 	if proof.Issuer != binding.issuer || proof.Subject != binding.subject ||
-		!proof.AuthenticatedAt.After(issuedAt) || proof.AuthenticatedAt.After(time.Now()) {
+		!proof.AuthenticatedAt.After(binding.issuedAt) || proof.AuthenticatedAt.After(time.Now()) {
 		return ErrCredentialInvalid
 	}
 
@@ -79,14 +96,14 @@ func (s *Service) CompleteDeviceRevocation(ctx context.Context, credential, devi
 	if !proof.ExpiresAt.After(time.Now()) {
 		return ErrCredentialInvalid
 	}
-	if _, err := readDeviceRevocationContext(ctx, s.pool, contextID, senderID, deviceID); err != nil {
+	if _, err := readOwnerContext(ctx, s.pool, contextID, senderID, target); err != nil {
 		return ownerStorageError(err)
 	}
 	if err := s.requireActiveAccount(ctx, verifier, proof, disable); err != nil {
 		return ownerStorageError(err)
 	}
 
-	return revoke(ctx, senderID, binding.accountID, deviceID, func(tx *sql.Tx) error {
+	return act(ctx, senderID, binding.accountID, func(tx *sql.Tx) error {
 		if _, err := lockSender(ctx, tx, senderID); err != nil {
 			return ownerStorageError(err)
 		}
@@ -96,7 +113,7 @@ func (s *Service) CompleteDeviceRevocation(ctx context.Context, credential, devi
 		if !proof.ExpiresAt.After(time.Now()) {
 			return ErrCredentialInvalid
 		}
-		return ownerStorageError(consumeDeviceRevocationContext(ctx, tx, contextID, binding, senderID, deviceID))
+		return ownerStorageError(consumeOwnerContext(ctx, tx, contextID, binding, senderID, target))
 	})
 }
 

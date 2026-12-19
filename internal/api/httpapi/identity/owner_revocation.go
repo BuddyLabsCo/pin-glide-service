@@ -2,7 +2,9 @@ package identity
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
+	"time"
 
 	domain "github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
@@ -10,8 +12,9 @@ import (
 )
 
 type OwnerInitRequest struct {
-	Operation string `json:"operation" enum:"revoke_device" doc:"Confirmed owner operation"`
-	DeviceID  string `json:"deviceId" minLength:"1" maxLength:"128" doc:"Exact Sender or Receiver registration to revoke"`
+	Operation        string `json:"operation" enum:"revoke_device,recover_receiver" doc:"Confirmed owner operation"`
+	DeviceID         string `json:"deviceId" minLength:"1" maxLength:"128" doc:"Exact Sender or Receiver registration targeted by the operation"`
+	PairingSessionID string `json:"pairingSessionId,omitempty" minLength:"1" maxLength:"128" doc:"Required for recover_receiver. The session must target deviceId."`
 }
 
 type ownerInitInput struct {
@@ -28,9 +31,10 @@ type revokeDeviceInput struct {
 	Body DeviceRevocationRequest
 }
 
-// RegisterOwnerRevocation installs both phases of permanent device revocation.
-func RegisterOwnerRevocation(api huma.API, service *domain.Service, devices DeviceRevocation,
+// RegisterOwner installs owner initialization and permanent device revocation.
+func RegisterOwner(api huma.API, service *domain.Service, devices DeviceRevocation,
 	discovery domain.LoginDiscovery, verifier domain.LoginVerifier, disable domain.DisableAccount,
+	recoveryDeadline func(context.Context, *sql.Tx, string, domain.OwnerTarget) (time.Time, error),
 ) {
 	huma.Register(api, huma.Operation{
 		OperationID: "PostAuthOwnerInit",
@@ -38,21 +42,26 @@ func RegisterOwnerRevocation(api huma.API, service *domain.Service, devices Devi
 		Method:      http.MethodPost,
 		Path:        "/v2/auth/owner/init",
 		Summary:     "Start fresh Account-owner authentication",
-		Description: "Confirm the operation and device before calling this endpoint with M. The Service issues a single-use, five-minute challenge bound to the Account, acting Sender, operation and exact device. " +
+		Description: "Confirm the operation and device before calling this endpoint with M. The Service issues a single-use, five-minute challenge bound to the Account, acting Sender, operation and exact device. For recover_receiver, also send pairingSessionId for the same Receiver. The context expires when that session ends if its deadline is earlier. " +
 			"Check discovery and use new state, the returned nonce and S256 PKCE. Send prompt=login and max_age=0 for local password reauthentication. Validate the callback URI and state before exchanging the code. The response is never cacheable.\n\n" +
 			"- **400** `invalid_request` for malformed JSON.\n" +
 			"- **401** `credential_missing` for absent M, `credential_invalid` for an unknown, revoked or wrongly scoped credential, or `credential_expired` for expired M.\n" +
-			"- **404** `resource_not_found` for a device ID containing a NUL character. Target ownership and registration state are checked at revocation.\n" +
-			"- **409** `device_registration_revoked` if the acting Sender registration is permanently closed.\n" +
+			"- **404** `resource_not_found` for an unavailable recovery target or a malformed identifier. Device revocation checks target ownership at completion.\n" +
+			"- **409** `device_registration_revoked` if the acting Sender registration is permanently closed or another Sender has claimed the recovery session.\n" +
+			"- **410** if the recovery session has expired or closed.\n" +
 			"- **422** `validation_failed` if the request does not match the schema.\n" +
 			"- **500** `internal_error` for an unexpected Service failure.\n" +
 			"- **503** `service_unavailable` if Casdoor configuration or storage is unavailable.\n\n" +
 			"A failed request grants no owner authority.",
 		Errors: []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusConflict,
-			http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
+			http.StatusGone, http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
 		Security: []map[string][]string{{"bearerAuth": {}}},
 	}, func(ctx context.Context, input *ownerInitInput) (*loginInitOutput, error) {
-		challenge, err := service.InitDeviceRevocation(ctx, observability.CredentialFrom(ctx), input.Body.DeviceID, discovery)
+		if (input.Body.Operation == "recover_receiver") != (input.Body.PairingSessionID != "") {
+			return nil, huma.Error422UnprocessableEntity("pairingSessionId is required only for recover_receiver")
+		}
+		target := domain.OwnerTarget{DeviceID: input.Body.DeviceID, SessionID: input.Body.PairingSessionID}
+		challenge, err := service.InitOwner(ctx, observability.CredentialFrom(ctx), target, discovery, recoveryDeadline)
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +92,10 @@ func RegisterOwnerRevocation(api huma.API, service *domain.Service, devices Devi
 			http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
 		Security: []map[string][]string{{"bearerAuth": {}}},
 	}, func(ctx context.Context, input *revokeDeviceInput) (*struct{}, error) {
-		return nil, service.CompleteDeviceRevocation(ctx, observability.CredentialFrom(ctx), input.ID,
-			input.Body.ContextID, input.Body.IDToken, verifier, disable, devices.DeviceRevocation)
+		return nil, service.CompleteOwner(ctx, observability.CredentialFrom(ctx), domain.OwnerTarget{DeviceID: input.ID},
+			input.Body.ContextID, input.Body.IDToken, verifier, disable,
+			func(ctx context.Context, senderID, accountID string, consume func(*sql.Tx) error) error {
+				return devices.DeviceRevocation(ctx, senderID, accountID, input.ID, consume)
+			})
 	})
 }

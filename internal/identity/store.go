@@ -162,22 +162,6 @@ func insertCredentials(ctx context.Context, tx *sql.Tx, familyID string, bundle 
 	return err
 }
 
-// findAccount reads the Account one verified identity belongs to.
-func findAccount(ctx context.Context, db qrm.Queryable, verified Identity) (string, error) {
-	var account model.IdentityAccounts
-	err := table.IdentityAccounts.
-		SELECT(table.IdentityAccounts.ID).
-		FROM(table.IdentityAccounts).
-		WHERE(table.IdentityAccounts.Provider.EQ(postgres.String(string(verified.Provider))).
-			AND(table.IdentityAccounts.AppID.EQ(postgres.String(verified.AppID))).
-			AND(table.IdentityAccounts.OpenID.EQ(postgres.String(verified.OpenID)))).
-		QueryContext(ctx, db, &account)
-	if errors.Is(err, qrm.ErrNoRows) {
-		return "", ErrSenderNotFound
-	}
-	return account.ID, err
-}
-
 // findCredential reads the credential record for a digest. The digest is the
 // only credential value the database holds.
 func findCredential(ctx context.Context, db qrm.Queryable, tokenDigest string) (model.IdentityCredentials, error) {

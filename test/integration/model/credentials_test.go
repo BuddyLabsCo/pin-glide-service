@@ -151,7 +151,7 @@ func (e *environment) sender(t *testing.T, _ string, openID, senderID string) se
 		saved = &senderID
 	}
 	var issued senderBundle
-	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, saved, &issued)
+	harness.SignIn(t, e.service, e.casdoor, openID, saved, &issued)
 	return issued
 }
 

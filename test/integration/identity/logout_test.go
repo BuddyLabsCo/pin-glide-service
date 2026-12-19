@@ -137,7 +137,7 @@ func logoutFails(t *testing.T, environment *loginEnvironment, bearer, body strin
 func authorizes(t *testing.T, environment *loginEnvironment, token string, scope identity.Scope) {
 	t.Helper()
 
-	if _, err := identity.NewService(environment.pool, nil).Authenticate(context.Background(), token, scope); err != nil {
+	if _, err := identity.NewService(environment.pool).Authenticate(context.Background(), token, scope); err != nil {
 		t.Errorf("the %s credential does not authorize: %v", scope, err)
 	}
 }
@@ -147,7 +147,7 @@ func authorizes(t *testing.T, environment *loginEnvironment, token string, scope
 func noAuthority(t *testing.T, environment *loginEnvironment, token string, scope identity.Scope) {
 	t.Helper()
 
-	if _, err := identity.NewService(environment.pool, nil).Authenticate(context.Background(), token, scope); !errors.Is(err, identity.ErrCredentialInvalid) {
+	if _, err := identity.NewService(environment.pool).Authenticate(context.Background(), token, scope); !errors.Is(err, identity.ErrCredentialInvalid) {
 		t.Errorf("the revoked %s credential reports %v, want credential_invalid", scope, err)
 	}
 }
@@ -175,12 +175,12 @@ func readLogoutFixture(t *testing.T) logoutFixture {
 func TestLogoutRevokesOnlyThePresentingSendersFamily(t *testing.T) {
 	environment := startLogin(t)
 	for _, openID := range []string{"managed", "uploaded", "renewed", "bystander"} {
-		environment.provider.Accept("code-"+openID, identity.Identity{AppID: "wx-app", OpenID: "openid-" + openID})
+		environment.subjects["code-"+openID] = "openid-" + openID
 	}
-	managed := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-managed"}`)
-	uploaded := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-uploaded"}`)
-	renewed := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-renewed"}`)
-	bystander := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-bystander"}`)
+	managed := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-managed"}`)
+	uploaded := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-uploaded"}`)
+	renewed := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-renewed"}`)
+	bystander := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-bystander"}`)
 
 	// Pairing activation arrives in a later slice, so the association is seeded
 	// directly to prove ordinary logout does not remove it.
@@ -224,8 +224,8 @@ func TestLogoutRevokesOnlyThePresentingSendersFamily(t *testing.T) {
 	if pairings := environment.count(t, `SELECT count(*) FROM pin_glide.pairing_pairings WHERE sender_id = $1`, managed.SenderID); pairings != 1 {
 		t.Errorf("logout left the Sender %d Pairings, want its seeded one", pairings)
 	}
-	environment.provider.Accept("code-managed-again", identity.Identity{AppID: "wx-app", OpenID: "openid-managed"})
-	restored := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-managed-again","senderId":"`+managed.SenderID+`"}`)
+	environment.subjects["code-managed-again"] = "openid-managed"
+	restored := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-managed-again","senderId":"`+managed.SenderID+`"}`)
 	if restored.SenderID != managed.SenderID {
 		t.Errorf("login restored sender %q, want %q", restored.SenderID, managed.SenderID)
 	}
@@ -235,13 +235,13 @@ func TestLogoutRevokesOnlyThePresentingSendersFamily(t *testing.T) {
 // credential alone authorizes logout, and logout issues nothing.
 func TestLogoutAcceptsExpiredAccessWithAValidRefreshCredential(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-expired", identity.Identity{AppID: "wx-app", OpenID: "openid-expired"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-expired"}`)
+	environment.subjects["code-expired"] = "openid-expired"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-expired"}`)
 
 	environment.exec(t, `UPDATE pin_glide.identity_credentials
 		SET expires_at = now() - interval '1 second'
 		WHERE sender_id = $1 AND scope <> 'refresh'`, issued.SenderID)
-	if _, err := identity.NewService(environment.pool, nil).Authenticate(
+	if _, err := identity.NewService(environment.pool).Authenticate(
 		context.Background(), issued.UserSession.Token, identity.ScopeUserSession); !errors.Is(err, identity.ErrCredentialExpired) {
 		t.Fatalf("the expired management credential reports %v, want credential_expired", err)
 	}
@@ -269,10 +269,10 @@ func TestLogoutAcceptsExpiredAccessWithAValidRefreshCredential(t *testing.T) {
 // with the accepted status and code and revokes nothing.
 func TestLogoutRejectsConflictingUnknownAndUnusableSources(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-sources", identity.Identity{AppID: "wx-app", OpenID: "openid-sources"})
-	environment.provider.Accept("code-late-expiry", identity.Identity{AppID: "wx-app", OpenID: "openid-late-expiry"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-sources"}`)
-	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-late-expiry"}`)
+	environment.subjects["code-sources"] = "openid-sources"
+	environment.subjects["code-late-expiry"] = "openid-late-expiry"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-sources"}`)
+	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-late-expiry"}`)
 
 	// Two sources state no single authority, so the request is never guessed at.
 	logoutFails(t, environment, issued.UserSession.Token, logoutRefreshBody(issued.Refresh.Token),
@@ -324,10 +324,10 @@ func TestLogoutRejectsConflictingUnknownAndUnusableSources(t *testing.T) {
 // revoked family that cannot renew itself.
 func TestLogoutSerializesWithRenewal(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-renewal-first", identity.Identity{AppID: "wx-app", OpenID: "openid-renewal-first"})
-	environment.provider.Accept("code-logout-first", identity.Identity{AppID: "wx-app", OpenID: "openid-logout-first"})
-	renewalFirst := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-renewal-first"}`)
-	logoutFirst := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-logout-first"}`)
+	environment.subjects["code-renewal-first"] = "openid-renewal-first"
+	environment.subjects["code-logout-first"] = "openid-logout-first"
+	renewalFirst := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-renewal-first"}`)
+	logoutFirst := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-logout-first"}`)
 
 	// Renewal then logout: the rotated family is the one logout revokes, and the
 	// access credentials ordinary rotation kept valid are revoked with it.
@@ -355,8 +355,8 @@ func TestLogoutSerializesWithRenewal(t *testing.T) {
 
 func TestLogoutRejectsConsumedRefreshCredential(t *testing.T) {
 	e := startLogin(t)
-	e.provider.Accept("code-consumed-logout", identity.Identity{AppID: "wx-app", OpenID: "consumed-logout"})
-	initial := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-consumed-logout"}`)
+	e.subjects["code-consumed-logout"] = "consumed-logout"
+	initial := e.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-consumed-logout"}`)
 	rotated := refreshOK(t, e, initial.Refresh.Token, "before-logout", 0)
 	logoutFails(t, e, "", logoutRefreshBody(initial.Refresh.Token), http.StatusUnauthorized, "credential_revoked")
 	refreshOK(t, e, rotated.Refresh.Token, "after-refused-logout", 0)
@@ -367,13 +367,13 @@ func TestLogoutRejectsConsumedRefreshCredential(t *testing.T) {
 // login authenticated untouched, whether it arrives after the login or races it.
 func TestLogoutCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-delayed", identity.Identity{AppID: "wx-app", OpenID: "openid-delayed"})
-	environment.provider.Accept("code-racing", identity.Identity{AppID: "wx-app", OpenID: "openid-racing"})
-	delayed := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-delayed"}`)
-	racing := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-racing"}`)
+	environment.subjects["code-delayed"] = "openid-delayed"
+	environment.subjects["code-racing"] = "openid-racing"
+	delayed := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-delayed"}`)
+	racing := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-racing"}`)
 
-	environment.provider.Accept("code-delayed-again", identity.Identity{AppID: "wx-app", OpenID: "openid-delayed"})
-	authenticated := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-delayed-again","senderId":"`+delayed.SenderID+`"}`)
+	environment.subjects["code-delayed-again"] = "openid-delayed"
+	authenticated := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-delayed-again","senderId":"`+delayed.SenderID+`"}`)
 	logoutFails(t, environment, delayed.UserSession.Token, "", http.StatusUnauthorized, "credential_revoked")
 	logoutFails(t, environment, "", logoutRefreshBody(delayed.Refresh.Token),
 		http.StatusUnauthorized, "credential_revoked")
@@ -396,7 +396,7 @@ func TestLogoutCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	go func() {
 		defer wait.Done()
 		status, payload, err := concurrentLogin(t, environment,
-			`{"deviceName":"Test Sender","wechatCode":"code-racing","senderId":"`+racing.SenderID+`"}`)
+			`{"deviceName":"Test Sender","testIdentity":"code-racing","senderId":"`+racing.SenderID+`"}`)
 		loginPayload = payload
 		switch {
 		case err != nil:
@@ -413,7 +413,7 @@ func TestLogoutCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 		t.Fatalf("racing login: %v", loginFailure)
 	}
 
-	credentials := identity.NewService(environment.pool, nil)
+	credentials := identity.NewService(environment.pool)
 	fresh := decodeBundle(t, loginPayload)
 	if _, err := credentials.Authenticate(context.Background(), fresh.UserSession.Token, identity.ScopeUserSession); err != nil {
 		t.Errorf("the logged-in family does not authorize after the race: %v", err)
@@ -441,8 +441,8 @@ func TestLogoutCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 // leaves the family usable, so a client cannot mistake it for remote sign-out.
 func TestLogoutRollsBackWhenRevocationDoesNotCommit(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-rollback", identity.Identity{AppID: "wx-app", OpenID: "openid-rollback"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-rollback"}`)
+	environment.subjects["code-rollback"] = "openid-rollback"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-rollback"}`)
 
 	environment.exec(t, `CREATE FUNCTION pin_glide.identity_credentials_test_reject_revocation() RETURNS trigger
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected credential revocation failure'; END $$`)

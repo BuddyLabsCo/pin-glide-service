@@ -133,10 +133,10 @@ func waitForPausedConfirmation(t *testing.T, environment *loginEnvironment) {
 func TestAccountSwitchRemovesOnlyThatSendersOwnAssociations(t *testing.T) {
 	environment := startLogin(t)
 	for _, openID := range []string{"switcher", "bystander"} {
-		environment.provider.Accept("code-"+openID, identity.Identity{AppID: "wx-app", OpenID: "openid-" + openID})
+		environment.subjects["code-"+openID] = "openid-" + openID
 	}
-	switcher := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switcher"}`)
-	bystander := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-bystander"}`)
+	switcher := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switcher"}`)
+	bystander := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-bystander"}`)
 	environment.seedPairing(t, "receiver-shared", "pairing-switcher", switcher.SenderID)
 	environment.seedPairing(t, "receiver-shared", "pairing-bystander", bystander.SenderID)
 
@@ -168,8 +168,8 @@ func TestAccountSwitchRemovesOnlyThatSendersOwnAssociations(t *testing.T) {
 
 	// The switched installation registers again without its old ID, so it never
 	// inherits the registration the switch left behind.
-	environment.provider.Accept("code-switcher-new", identity.Identity{AppID: "wx-app", OpenID: "openid-switcher-new"})
-	registered := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switcher-new"}`)
+	environment.subjects["code-switcher-new"] = "openid-switcher-new"
+	registered := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switcher-new"}`)
 	if registered.SenderID == switcher.SenderID || registered.AccountID == switcher.AccountID {
 		t.Error("the new login reused the previous Account or Sender ID")
 	}
@@ -180,8 +180,8 @@ func TestAccountSwitchRemovesOnlyThatSendersOwnAssociations(t *testing.T) {
 // its Sender no longer owns.
 func TestAccountSwitchCancelsUnfinishedPairingWork(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-switch-pending", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-pending"})
-	switcher := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-pending"}`)
+	environment.subjects["code-switch-pending"] = "openid-switch-pending"
+	switcher := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-pending"}`)
 	environment.seedUnfinishedWork(t, "session-switch-pending", "receiver-switch-pending",
 		"pairing-switch-pending", switcher.SenderID)
 
@@ -201,10 +201,10 @@ func TestAccountSwitchCancelsUnfinishedPairingWork(t *testing.T) {
 // association or changes a registration.
 func TestAccountSwitchRequiresManagementAuthority(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-switch-auth", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-auth"})
-	environment.provider.Accept("code-switch-revoked", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-revoked"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-auth"}`)
-	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-revoked"}`)
+	environment.subjects["code-switch-auth"] = "openid-switch-auth"
+	environment.subjects["code-switch-revoked"] = "openid-switch-revoked"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-auth"}`)
+	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-revoked"}`)
 	environment.seedPairing(t, "receiver-switch-auth", "pairing-switch-auth", issued.SenderID)
 	environment.exec(t, `UPDATE pin_glide.identity_credentials
 		SET revoked_at = now() WHERE sender_id = $1`, revoked.SenderID)
@@ -232,8 +232,8 @@ func TestAccountSwitchRequiresManagementAuthority(t *testing.T) {
 // mistake it for achieved local cleanup.
 func TestAccountSwitchRollsBackWhenCleanupCannotCommit(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-switch-rollback", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-rollback"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-rollback"}`)
+	environment.subjects["code-switch-rollback"] = "openid-switch-rollback"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-rollback"}`)
 	environment.seedPairing(t, "receiver-switch-rollback", "pairing-switch-rollback", issued.SenderID)
 
 	environment.exec(t, `CREATE FUNCTION pin_glide.pairing_pairings_test_reject_removal() RETURNS trigger
@@ -260,12 +260,12 @@ func TestAccountSwitchRollsBackWhenCleanupCannotCommit(t *testing.T) {
 // so it is refused and changes nothing.
 func TestDelayedAccountSwitchCannotRevokeASuccessorFamily(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-switch-serial", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-serial"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-serial"}`)
+	environment.subjects["code-switch-serial"] = "openid-switch-serial"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-serial"}`)
 	environment.seedPairing(t, "receiver-switch-serial", "pairing-switch-serial", issued.SenderID)
 
-	environment.provider.Accept("code-switch-serial-again", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-serial"})
-	restored := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-serial-again","senderId":"`+issued.SenderID+`"}`)
+	environment.subjects["code-switch-serial-again"] = "openid-switch-serial"
+	restored := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-serial-again","senderId":"`+issued.SenderID+`"}`)
 	status, payload, _ := environment.logout(t, issued.UserSession.Token, switchAccountBody)
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("delayed switch = %d %s, want 401 credential_invalid", status, payload)
@@ -283,12 +283,12 @@ func TestDelayedAccountSwitchCannotRevokeASuccessorFamily(t *testing.T) {
 // replacement instead would leave the restored installation without authority.
 func TestAccountSwitchCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-switch-race", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-race"})
-	issued := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-race"}`)
+	environment.subjects["code-switch-race"] = "openid-switch-race"
+	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-race"}`)
 
 	for round := range 3 {
 		code := fmt.Sprintf("code-switch-race-%d", round)
-		environment.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: "openid-switch-race"})
+		environment.subjects[code] = "openid-switch-race"
 
 		var wait sync.WaitGroup
 		var switchedStatus int
@@ -305,7 +305,7 @@ func TestAccountSwitchCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			status, payload, err := concurrentLogin(t, environment,
-				fmt.Sprintf(`{"deviceName":"Test Sender","wechatCode":%q,"senderId":%q}`, code, issued.SenderID))
+				fmt.Sprintf(`{"deviceName":"Test Sender","testIdentity":%q,"senderId":%q}`, code, issued.SenderID))
 			loginPayload = payload
 			switch {
 			case err != nil:
@@ -341,8 +341,8 @@ func TestAccountSwitchCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 // unavailable instead of serializing them.
 func TestAccountSwitchSerializesWithAnInFlightKeyConfirmation(t *testing.T) {
 	environment := startLogin(t)
-	environment.provider.Accept("code-switch-race-lock", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-race-lock"})
-	switcher := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-race-lock"}`)
+	environment.subjects["code-switch-race-lock"] = "openid-switch-race-lock"
+	switcher := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-race-lock"}`)
 	environment.seedUnfinishedWork(t, "session-switch-race-lock", "receiver-switch-race-lock",
 		"pairing-switch-race-lock", switcher.SenderID)
 	// The Receiver's key is already confirmed, so the Sender's report is the one
@@ -400,8 +400,8 @@ func TestAccountSwitchSerializesWithAnInFlightKeyConfirmation(t *testing.T) {
 
 func TestAccountSwitchRejectsAClaimWaitingForCleanup(t *testing.T) {
 	e := startLogin(t)
-	e.provider.Accept("code-switch-claim", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-claim"})
-	sender := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-claim"}`)
+	e.subjects["code-switch-claim"] = "openid-switch-claim"
+	sender := e.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-switch-claim"}`)
 	e.seedUnfinishedWork(t, "session-switch-existing", "receiver-switch-existing", "pairing-switch-existing", sender.SenderID)
 	e.exec(t, `INSERT INTO pin_glide.pairing_sessions (id, mode, receiver_id, token_digest, expires_at)
 		VALUES ('session-switch-unclaimed', 'new_receiver', 'receiver-switch-existing', 'digest-switch-unclaimed', now() + interval '5 minutes')`)

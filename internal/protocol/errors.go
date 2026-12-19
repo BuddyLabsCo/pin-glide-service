@@ -15,15 +15,6 @@ const (
 	MethodNotAllowed ErrorCode = "method_not_allowed"
 	// ValidationFailed marks whole-request shape or field validation failures.
 	ValidationFailed ErrorCode = "validation_failed"
-	// WeChatAuthorizationInvalid marks a WeChat authorization code the provider
-	// rejected, so the caller must obtain a fresh one.
-	WeChatAuthorizationInvalid ErrorCode = "wechat_authorization_invalid"
-	// QQAuthorizationInvalid marks a QQ authorization code the provider rejected
-	// as invalid, expired or already used.
-	QQAuthorizationInvalid ErrorCode = "qq_authorization_invalid"
-	// IdentityProviderError marks an identity provider that could not verify a
-	// fresh identity proof.
-	IdentityProviderError ErrorCode = "identity_provider_error"
 	// ModelProviderError marks a model provider that could not issue a
 	// temporary credential or answered unusably.
 	ModelProviderError ErrorCode = "model_provider_error"
@@ -50,9 +41,6 @@ const (
 	// without presenting the credential that operation consumed. It neither
 	// issues nor revokes anything.
 	OperationMismatch ErrorCode = "operation_mismatch"
-	// FreshIdentityRequired marks an operation that needs fresh owner
-	// verification.
-	FreshIdentityRequired ErrorCode = "fresh_identity_required"
 	// ReceiverLimitReached marks the five-Receiver association limit.
 	ReceiverLimitReached ErrorCode = "receiver_limit_reached"
 	// ReceiverAlreadyConnected marks a Receiver that already holds the one

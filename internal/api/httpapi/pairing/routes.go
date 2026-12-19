@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
@@ -15,7 +16,9 @@ import (
 
 // Handlers are the HTTP operations of the pairing domain.
 type Handlers struct {
-	Sessions *domain.Service
+	Sessions      *domain.Service
+	Owner         *identity.Service
+	LoginVerifier identity.LoginVerifier
 	// Senders resolves a Sender management credential, so /authorize can fix
 	// the claiming Sender before the domain decides capacity.
 	Senders SenderCredentials
@@ -87,8 +90,7 @@ func registerCreate(api huma.API, handlers Handlers) {
 }
 
 // registerAuthorize installs POST /v2/pairing-sessions/{id}/authorize. The
-// claiming Sender is fixed by the first successful claim, so a repeated call
-// by the same Sender is idempotent and another Sender is refused.
+// first successful claim fixes the Sender. Recovery consumes a fresh owner proof.
 func registerAuthorize(api huma.API, handlers Handlers) {
 	huma.Register(api, huma.Operation{
 		OperationID: "PostPairingSessionAuthorize",
@@ -97,17 +99,16 @@ func registerAuthorize(api huma.API, handlers Handlers) {
 		Path:        "/v2/pairing-sessions/{id}/authorize",
 		Summary:     "Claim a Pairing Session for one Sender",
 		Description: "Fixes the claiming Sender for a session and reserves binding capacity for a new distinct Receiver. " +
-			"A repeated claim by the same Sender returns the same session; another Sender receives 409 pairing_session_claimed. " +
-			"recover_receiver additionally requires exactly one fresh WeChat or QQ proof of the Account that owns the Receiver, which approves one replacement of that Receiver's credential for every Sender that shares it: the approving owner is told that this interrupts the Receiver's current delivery connection. " +
-			"Sending both proof fields is rejected. " +
-			"Failures report 401 for an unusable management credential, 401 wechat_authorization_invalid or qq_authorization_invalid for proof the provider refuses, 403 fresh_identity_required for absent or foreign recovery proof, 404 resource_not_found, 409 device_registration_revoked, receiver_limit_reached or pairing_session_claimed, 410 pairing_session_expired or pairing_session_closed, 422 validation_failed for conflicting proof fields, 502 identity_provider_error, or 503 service_unavailable.",
+			"A repeated association claim by the same Sender returns the session. Another Sender receives 409 pairing_session_claimed. " +
+			"For recover_receiver, first confirm that replacement interrupts this shared Receiver's delivery connection. Obtain an owner challenge bound to the Receiver and this Pairing Session, and submit its contextId and signed Casdoor idToken with fresh auth_time. The Service checks current Account status and consumes the proof atomically with the claim. HTTP 200 returns the Pairing Session without renewing Sender credentials or returning R. " +
+			"Failures report 401 for unusable M or an invalid, expired, missing or reused recovery proof, 404 resource_not_found, 409 device_registration_revoked, receiver_limit_reached or pairing_session_claimed, 410 pairing_session_expired or pairing_session_closed, or 503 service_unavailable.",
 		Errors: []int{
+			http.StatusBadRequest,
 			http.StatusUnauthorized,
-			http.StatusForbidden,
 			http.StatusNotFound,
 			http.StatusConflict,
 			http.StatusGone,
-			http.StatusBadGateway,
+			http.StatusUnprocessableEntity,
 			http.StatusServiceUnavailable,
 		},
 		Security: []map[string][]string{{"bearerAuth": {}}},
@@ -116,18 +117,18 @@ func registerAuthorize(api huma.API, handlers Handlers) {
 		if err != nil {
 			return nil, err
 		}
-		proof, err := identity.SelectProof(input.Body.WeChatCode, input.Body.QQCode)
-		if err != nil {
-			return nil, err
-		}
-
-		session, err := handlers.Sessions.Authorize(ctx, domain.AuthorizeRequest{
+		request := domain.AuthorizeRequest{
 			SessionID:            input.ID,
 			SenderID:             senderID,
 			ManagementCredential: bearerCredential(ctx),
 			Alias:                input.Body.Alias,
-			Proof:                proof,
-		}, time.Now().UTC())
+		}
+		var session domain.Session
+		if input.Body.ContextID == "" && input.Body.IDToken == "" {
+			session, err = handlers.Sessions.Authorize(ctx, request, time.Now().UTC())
+		} else {
+			session, err = authorizeRecovery(ctx, handlers, request, input.Body)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -136,6 +137,30 @@ func registerAuthorize(api huma.API, handlers Handlers) {
 		output.Body = wireView(session, time.Now().UTC())
 		return output, nil
 	})
+}
+
+func authorizeRecovery(ctx context.Context, handlers Handlers, request domain.AuthorizeRequest, proof AuthorizeRequest) (domain.Session, error) {
+	if proof.ContextID == "" || proof.IDToken == "" {
+		return domain.Session{}, identity.ErrCredentialInvalid
+	}
+	session, err := handlers.Sessions.SessionByID(ctx, request.SessionID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if session.Mode != domain.ModeRecoverReceiver {
+		return domain.Session{}, identity.ErrCredentialInvalid
+	}
+
+	target := identity.OwnerTarget{DeviceID: session.ReceiverID, SessionID: session.ID}
+	var authorized domain.Session
+	err = handlers.Owner.CompleteOwner(ctx, request.ManagementCredential, target, proof.ContextID, proof.IDToken,
+		handlers.LoginVerifier, handlers.Sessions.DisableAccountTx,
+		func(ctx context.Context, _, _ string, consume func(*sql.Tx) error) error {
+			var err error
+			authorized, err = handlers.Sessions.AuthorizeRecovery(ctx, request, target.DeviceID, consume)
+			return err
+		})
+	return authorized, err
 }
 
 // registerComplete installs POST /v2/pairing-sessions/{id}/complete. Each

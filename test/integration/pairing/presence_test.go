@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api/wss"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
@@ -169,7 +170,7 @@ func TestRestartReportsReceiverOfflineAndAdmitsAgain(t *testing.T) {
 	// The next process has observed no connection, so the Receiver is offline
 	// for as long as that process has been reporting.
 	restartedAt := time.Now().UTC()
-	restarted := harness.StartService(t, environment.databaseURL, environment.provider, nil)
+	restarted := harness.StartServiceWithDependencies(t, environment.databaseURL, api.Dependencies{})
 	offline := receiverPresence(t, restarted, issued.ReceiverID, false, 5*time.Second)
 	if offline.StateChangedAt.Before(restartedAt) || offline.StateChangedAt.After(time.Now().UTC()) {
 		t.Errorf("restarted process reports offline since %v, want between %v and now", offline.StateChangedAt, restartedAt)

@@ -106,16 +106,18 @@ func newAPI(mux *http.ServeMux, dependencies Dependencies) huma.API {
 	registerHealth(api, dependencies.Database, dependencies.Logger)
 	identityapi.Register(api, dependencies.Identity, dependencies.Pairing)
 	identityapi.RegisterOwnAccount(api, dependencies.Identity, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx)
-	identityapi.RegisterOwnerRevocation(api, dependencies.Identity, dependencies.Pairing, dependencies.LoginDiscovery, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx)
+	identityapi.RegisterOwner(api, dependencies.Identity, dependencies.Pairing, dependencies.LoginDiscovery, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Pairing.RecoveryDeadline)
 	identityapi.RegisterLoginInit(api, dependencies.Identity, dependencies.LoginDiscovery, dependencies.Logger)
 	identityapi.RegisterLoginComplete(api, dependencies.Identity, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Logger)
 	identityapi.RegisterCasdoorWebhook(api, dependencies.Identity, dependencies.CasdoorWebhook, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Logger)
 	modelapi.Register(api, dependencies.Model)
 	deliveryapi.Register(api, dependencies.Delivery)
 	pairingapi.Register(api, pairingapi.Handlers{
-		Sessions: dependencies.Pairing,
-		Senders:  dependencies.Pairing,
-		Presence: dependencies.Presence,
+		Sessions:      dependencies.Pairing,
+		Owner:         dependencies.Identity,
+		LoginVerifier: dependencies.LoginVerifier,
+		Senders:       dependencies.Pairing,
+		Presence:      dependencies.Presence,
 	})
 	return api
 }

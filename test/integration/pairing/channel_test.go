@@ -3,7 +3,7 @@
 // Package pairing_test exercises Pairing Session creation, Sender
 // authorization and the restricted pairing channel the way a client
 // experiences them: HTTP and real WSS requests against the composed service, a
-// disposable real PostgreSQL holding the shipped schema, and a fake WeChat
+// disposable real PostgreSQL holding the shipped schema, and a mocked Casdoor
 // boundary.
 package pairing_test
 

@@ -9,15 +9,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
 
-// NewProvider adapts shared identity verification and Account lookup to the
-// legacy owner proof a recovery session requires.
-func NewProvider(accounts *identity.Service) Provider {
-	if accounts == nil {
-		return nil
-	}
-	return accountProofProvider{accounts: accounts}
-}
-
 // NewAuthenticator adapts the identity service's credential resolution to the
 // Sender management credential the pairing channel authenticates.
 func NewAuthenticator(accounts *identity.Service) Authenticator {
@@ -49,22 +40,6 @@ func (m senderMutations) SwitchAccount(ctx context.Context, tx *sql.Tx, senderID
 // holds inside the caller's transaction.
 func (m senderMutations) RevokeSender(ctx context.Context, tx *sql.Tx, senderID, ownerAccount string, now time.Time) error {
 	return senderOutcome(m.accounts.RevokeSenderTx(ctx, tx, senderID, ownerAccount, now))
-}
-
-// accountProofProvider turns one verified provider proof into the Account it
-// belongs to.
-type accountProofProvider struct {
-	accounts *identity.Service
-}
-
-// VerifyIdentity verifies the code and resolves its Account. An unknown
-// identity reports the provider's own outcome.
-func (p accountProofProvider) VerifyIdentity(ctx context.Context, proof identity.Proof) (IdentityProof, error) {
-	accountID, err := p.accounts.AccountFor(ctx, proof)
-	if err != nil {
-		return IdentityProof{}, providerOutcome(err)
-	}
-	return IdentityProof{AccountID: accountID}, nil
 }
 
 // senderAuthenticator resolves one Sender management credential.
@@ -104,26 +79,6 @@ func credentialOutcome(err error) error {
 		return ErrCredentialExpired
 	case errors.Is(err, identity.ErrCredentialRevoked):
 		return ErrCredentialRevoked
-	case errors.Is(err, identity.ErrStorageUnavailable):
-		return ErrStorageUnavailable
-	default:
-		return err
-	}
-}
-
-// providerOutcome restates one identity verification failure. An identity the
-// provider verified but that has no Account cannot be the owner of an existing
-// Receiver, which is the same answer as proving another Account.
-func providerOutcome(err error) error {
-	switch {
-	case errors.Is(err, identity.ErrWeChatAuthorizationInvalid):
-		return ErrWeChatAuthorizationInvalid
-	case errors.Is(err, identity.ErrQQAuthorizationInvalid):
-		return ErrQQAuthorizationInvalid
-	case errors.Is(err, identity.ErrIdentityProvider):
-		return ErrIdentityProvider
-	case errors.Is(err, identity.ErrSenderNotFound):
-		return ErrFreshIdentityRequired
 	case errors.Is(err, identity.ErrStorageUnavailable):
 		return ErrStorageUnavailable
 	default:

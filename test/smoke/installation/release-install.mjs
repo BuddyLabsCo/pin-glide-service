@@ -133,7 +133,7 @@ function makeInstall(name, config) {
   const install = { dir, project: name, config: { ...structuredClone(config), name } };
   installations.push(install);
   fs.copyFileSync(path.join(root, 'install.sh'), path.join(dir, 'install.sh'));
-  write(path.join(dir, '.env'), `# Complete backup sentinel\nCOMPOSE_PROJECT_NAME=${name}\nRELEASE=63.0.0\nPOSTGRES_USER=pin_glide\nPOSTGRES_PASSWORD=isolated-smoke-only\nWECHAT_APP_ID=isolated-smoke-appid\nWECHAT_APP_SECRET=isolated-smoke-appsecret\nBAILIAN_API_KEY=isolated-smoke-bailian-key\n`);
+  write(path.join(dir, '.env'), `# Complete backup sentinel\nCOMPOSE_PROJECT_NAME=${name}\nRELEASE=63.0.0\nPOSTGRES_USER=pin_glide\nPOSTGRES_PASSWORD=isolated-smoke-only\nBAILIAN_API_KEY=isolated-smoke-bailian-key\n`);
   install.config.services['db-tools'].container_name = `${name}-db-tools`;
   saveCompose(install);
   return install;
@@ -146,7 +146,7 @@ try {
   {
     // Resolve only repository configuration, with a controlled interpolation environment.
     const sourceEnv = path.join(work, 'source.env');
-    write(sourceEnv, `RELEASE=63.0.0\nCOMPOSE_PROJECT_NAME=${project}\nPOSTGRES_USER=pin_glide\nPOSTGRES_PASSWORD=isolated-smoke-only\nWECHAT_APP_ID=isolated-smoke-appid\nWECHAT_APP_SECRET=isolated-smoke-appsecret\nBAILIAN_API_KEY=isolated-smoke-bailian-key\n`);
+    write(sourceEnv, `RELEASE=63.0.0\nCOMPOSE_PROJECT_NAME=${project}\nPOSTGRES_USER=pin_glide\nPOSTGRES_PASSWORD=isolated-smoke-only\nBAILIAN_API_KEY=isolated-smoke-bailian-key\n`);
     const source = JSON.parse(run('docker', ['compose', '--env-file', sourceEnv, '-f', path.join(root, 'deploy/compose/docker-compose.yml'), 'config', '--format', 'json']).stdout);
     const config = { services: {}, volumes: { database: {}, registry: {} } };
     for (const service of ['postgres', 'api', 'db-tools']) {
