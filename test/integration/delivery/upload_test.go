@@ -3,6 +3,7 @@
 package delivery_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -127,6 +128,18 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	expectResult(t, response, 10, "receiver-long-pairing", "rejected", "invalid_delivery_item")
 	expectResult(t, response, 11, "", "rejected", "invalid_delivery_item")
 	expectResult(t, response, 12, "", "rejected", "invalid_delivery_item")
+
+	var wire struct {
+		Results []map[string]json.RawMessage `json:"results"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatalf("decode raw upload results: %v", err)
+	}
+	for _, index := range []int{11, 12} {
+		if _, present := wire.Results[index]["receiverId"]; present {
+			t.Errorf("result %d includes receiverId for an invalid Receiver ID", index)
+		}
+	}
 
 	if stored := environment.statusOf(t, sender.SenderID, messageID, live); stored != "received" {
 		t.Errorf("the stored live Delivery status = %q, want received", stored)
