@@ -45,7 +45,8 @@ func TestSenderStartsCasdoorLogin(t *testing.T) {
 	defer func() { _ = pool.Close() }()
 
 	var challenges []protocol.LoginChallenge
-	for range 2 {
+	for _, mode := range []string{"", "key-ops-verify"} {
+		provider.Fault.Store(mode)
 		earliest := time.Now().Add(5 * time.Minute).Truncate(time.Microsecond)
 		body := postLoginInit(t, service, http.StatusOK)
 		var fields map[string]json.RawMessage
@@ -81,14 +82,33 @@ FROM pin_glide.identity_auth_contexts WHERE id = $1`, challenge.ContextID).Scan(
 
 	testSenderCodeExchange(t, provider.Server.Client(), challenges[0])
 
-	for _, fault := range []string{"issuer", "source", "keys", "encryption", "mismatched-algorithm", "outage"} {
-		t.Run(fault, func(t *testing.T) {
-			provider.Fault.Store(fault)
+	const (
+		wrongDiscovery = "unexpected Casdoor discovery metadata"
+		noSigningKey   = "no public signing key in Casdoor JWKS"
+	)
+	diagnostics := make(map[string]bool)
+	for _, fault := range []struct {
+		name, diagnostic string
+	}{
+		{"issuer", wrongDiscovery},
+		{"source", wrongDiscovery},
+		{"keys", noSigningKey},
+		{"encryption", noSigningKey},
+		{"mismatched-algorithm", noSigningKey},
+		{"key-ops-encrypt", noSigningKey},
+		{"key-ops-empty", noSigningKey},
+		{"key-ops-null", noSigningKey},
+		{"outage", "could not read Casdoor signing keys"},
+	} {
+		t.Run(fault.name, func(t *testing.T) {
+			diagnostics["casdoor login integration failed"] = true
+			diagnostics[fault.diagnostic] = true
+			provider.Fault.Store(fault.name)
 			body := postLoginInit(t, service, http.StatusServiceUnavailable)
 			var problem struct{ Code string }
 			decode(t, body, &problem)
 			if problem.Code != "service_unavailable" {
-				t.Errorf("Casdoor fault %q yielded problem code %q", fault, problem.Code)
+				t.Errorf("Casdoor fault yielded problem code %q", problem.Code)
 			}
 			response := service.Get(t, "/health")
 			_ = response.Body.Close()
@@ -108,8 +128,7 @@ FROM pin_glide.identity_auth_contexts WHERE id = $1`, challenge.ContextID).Scan(
 		t.Fatal(err)
 	}
 	logged := logs.String()
-	for _, message := range []string{"casdoor login integration failed", "unexpected Casdoor discovery metadata",
-		"no public signing key in Casdoor JWKS", "could not read Casdoor signing keys"} {
+	for message := range diagnostics {
 		if !strings.Contains(logged, message) {
 			t.Errorf("missing classified integration diagnostic %q", message)
 		}

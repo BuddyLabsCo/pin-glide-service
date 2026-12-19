@@ -71,14 +71,30 @@ func (d *Discovery) LoginConfiguration(ctx context.Context) (identity.LoginConfi
 		return identity.LoginConfiguration{}, errors.New("unexpected Casdoor discovery metadata")
 	}
 
-	var keys jose.JSONWebKeySet
+	var keys struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
 	if !d.readJSON(ctx, metadata.JWKSURI, &keys) {
 		return identity.LoginConfiguration{}, errors.New("could not read Casdoor signing keys")
 	}
-	for _, key := range keys.Keys {
-		if isPublicSigningKey(key) {
-			return identity.LoginConfiguration{Issuer: d.issuer, ClientID: d.clientID, DiscoveryURL: discoveryURL}, nil
+	hasSigningKey := false
+	for _, raw := range keys.Keys {
+		var key jose.JSONWebKey
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &key) != nil || json.Unmarshal(raw, &fields) != nil {
+			return identity.LoginConfiguration{}, errors.New("could not read Casdoor signing keys")
 		}
+		// The JOSE decoder does not retain key_ops.
+		if operations, declared := fields["key_ops"]; declared {
+			var allowed []string
+			if json.Unmarshal(operations, &allowed) != nil || !slices.Contains(allowed, "verify") {
+				continue
+			}
+		}
+		hasSigningKey = hasSigningKey || isPublicSigningKey(key)
+	}
+	if hasSigningKey {
+		return identity.LoginConfiguration{Issuer: d.issuer, ClientID: d.clientID, DiscoveryURL: discoveryURL}, nil
 	}
 	return identity.LoginConfiguration{}, errors.New("no public signing key in Casdoor JWKS")
 }

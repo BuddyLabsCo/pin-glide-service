@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,6 +88,23 @@ func New(t *testing.T) *Fake {
 		case "mismatched-algorithm":
 			sendJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
 				Key: &key.PublicKey, Use: "sig", Algorithm: "ES256",
+			}}})
+			return
+		case "key-ops-encrypt", "key-ops-verify", "key-ops-empty", "key-ops-null":
+			var operations []string
+			switch fake.Fault.Load() {
+			case "key-ops-encrypt":
+				operations = []string{"encrypt"}
+			case "key-ops-verify":
+				operations = []string{"verify"}
+			case "key-ops-empty":
+				operations = []string{}
+			}
+			sendJSON(w, map[string]any{"keys": []map[string]any{{
+				"kty": "RSA", "kid": "test-signing-key",
+				"n":       base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+				"e":       base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+				"key_ops": operations,
 			}}})
 			return
 		case "keys":

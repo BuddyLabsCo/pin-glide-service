@@ -110,7 +110,10 @@ test('installer backups exclude Casdoor files and cancel preserves both replacem
   const backup = f.run([...args, '--backup']);
   assert.equal(backup.status, 0, backup.stderr);
   assert.equal(f.read('.env.bak'), original);
-  assert.ok(f.calls().some(({ args }) => args.includes('postgres') && args.at(-1).includes('pg_dump')));
+  const dump = f.read('backup-1.10.0.dump');
+  for (const filename of ['application.secret', 'webhook.secret']) {
+    assert.ok(!dump.includes(f.read(filename)), `Database backup contains the contents of ${filename}`);
+  }
 
   writeFileSync(application, 'application-v2');
   writeFileSync(webhook, 'webhook-v2');
