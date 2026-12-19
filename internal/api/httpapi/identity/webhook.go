@@ -50,7 +50,8 @@ func RegisterCasdoorWebhook(api huma.API, service *domain.Service, source *casdo
 			"Invalid source credentials or Organization return 401 credential_invalid. " +
 			"An unidentifiable new record returns 422 validation_failed for operator review. " +
 			"An inconclusive lookup preserves local authority and returns 503 service_unavailable for automatic retry.",
-		Errors: []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusUnsupportedMediaType,
+		Errors: []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusRequestEntityTooLarge,
+			http.StatusUnsupportedMediaType,
 			http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
 		Security: []map[string][]string{{"casdoorWebhookSecret": {}}},
 		Middlewares: huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {

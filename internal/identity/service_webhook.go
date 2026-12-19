@@ -48,7 +48,7 @@ func (s *Service) ReconcileWebhook(ctx context.Context, issuer, organization, su
 	if verifier == nil || disable == nil {
 		return ErrLoginIntegrationUnavailable
 	}
-	if err := s.resolveWebhookNotification(ctx, subject); err != nil {
+	if err := s.resolveWebhookNotification(ctx, issuer, subject); err != nil {
 		return err
 	}
 	active, err := verifier.LookupActive(ctx, subject)
@@ -90,14 +90,14 @@ func (s *Service) ReconcileWebhook(ctx context.Context, issuer, organization, su
 		s.webhookNotifications.Store(subject, pending)
 	}
 	if err := tx.Commit(); err != nil {
-		committed, checkErr := s.confirmWebhookCommit(ctx, key)
+		committed, checkErr := s.resolveWebhookCommit(ctx, issuer, subject, key, pending)
 		if checkErr != nil {
 			return errors.Join(err, checkErr)
 		}
 		if !committed {
-			s.webhookNotifications.CompareAndDelete(subject, pending)
 			return err
 		}
+		return nil
 	}
 	if pending != nil {
 		pending.notify()
@@ -120,19 +120,26 @@ func (s *Service) notifyCompletedWebhook(key string) {
 
 // Resolve an outstanding close under the subject lock before any later
 // status change can make a replacement credential available.
-func (s *Service) resolveWebhookNotification(ctx context.Context, subject string) error {
+func (s *Service) resolveWebhookNotification(ctx context.Context, issuer, subject string) error {
 	value, ok := s.webhookNotifications.Load(subject)
 	if !ok {
 		return nil
 	}
 	pending := value.(*webhookNotification)
-	committed, err := s.confirmWebhookCommit(ctx, pending.key)
+	_, err := s.resolveWebhookCommit(ctx, issuer, subject, pending.key, pending)
+	return err
+}
+
+func (s *Service) resolveWebhookCommit(ctx context.Context, issuer, subject, key string, pending *webhookNotification) (bool, error) {
+	completed, disabled, err := s.confirmWebhookCommit(ctx, key, issuer, subject)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if committed {
-		pending.notify()
+	if pending != nil {
+		if completed || disabled {
+			pending.notify()
+		}
+		s.webhookNotifications.CompareAndDelete(subject, pending)
 	}
-	s.webhookNotifications.CompareAndDelete(subject, pending)
-	return nil
+	return completed, nil
 }

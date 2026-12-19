@@ -42,6 +42,8 @@ func TestWebhookRetriesAndReconcilesCurrentStatus(t *testing.T) {
 		postWebhook(t, service, event, secret, want)
 	}
 
+	event["response"] = strings.Repeat("x", 1<<20)
+	deliver(fakecasdoor.HookSecret, http.StatusRequestEntityTooLarge)
 	event["response"] = strings.Repeat("x", 64<<10)
 	fake.StatusFault.Store("timeout")
 	deliver(fakecasdoor.HookSecret, http.StatusServiceUnavailable)
@@ -56,7 +58,12 @@ func TestWebhookRetriesAndReconcilesCurrentStatus(t *testing.T) {
 	}
 	service = harness.StartServiceWithDependencies(t, postgres.DSN, deps)
 	fake.StatusFault.Store("unavailable")
+	deliver(fakecasdoor.HookSecret, http.StatusOK)
 	object := event["object"]
+	for _, owner := range []string{`null`, `""`} {
+		event["object"] = `{"owner":` + owner + `,"id":"` + fakecasdoor.Subject + `"}`
+		deliver(fakecasdoor.HookSecret, http.StatusUnauthorized)
+	}
 	event["object"] = `{"owner":"other","id":123}`
 	deliver(fakecasdoor.HookSecret, http.StatusUnauthorized)
 	delete(event, "object")
@@ -81,7 +88,7 @@ func TestWebhookRetriesAndReconcilesCurrentStatus(t *testing.T) {
 
 	event["name"] = "ca37b03d-6601-4148-a385-9692cf204221"
 	event["action"] = "forbid-user"
-	event["object"] = object
+	event["object"] = `{"id":"` + fakecasdoor.Subject + `","isForbidden":true}`
 	deliver(fakecasdoor.HookSecret, http.StatusOK)
 	assertWebhookAccess(t, service, restored.UserSession.Token, http.StatusOK)
 
@@ -93,6 +100,10 @@ func TestWebhookRetriesAndReconcilesCurrentStatus(t *testing.T) {
 	event["organization"] = "buddylabs"
 	event["object"] = `{"owner":"other","id":"` + fakecasdoor.Subject + `"}`
 	deliver(fakecasdoor.HookSecret, http.StatusUnauthorized)
+	for _, owner := range []string{`null`, `""`} {
+		event["object"] = `{"owner":` + owner + `,"id":"` + fakecasdoor.Subject + `"}`
+		deliver(fakecasdoor.HookSecret, http.StatusUnauthorized)
+	}
 	event["object"] = `{"owner":"buddylabs","name":"reused-name","isForbidden":true}`
 	deliver(fakecasdoor.HookSecret, http.StatusUnprocessableEntity)
 	assertWebhookAccess(t, service, restored.UserSession.Token, http.StatusOK)

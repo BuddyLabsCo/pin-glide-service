@@ -8,42 +8,47 @@ import (
 	"database/sql/driver"
 	"io"
 	"net/http"
+	"os"
 	"sync/atomic"
 	"testing"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestWebhookResolvesUncertainCommitBeforeAcknowledging(t *testing.T) {
 	for _, test := range []struct {
-		name         string
-		fault        string
-		firstStatus  int
-		senderStatus int
-		reactivate   bool
+		name          string
+		fault         string
+		firstStatus   int
+		senderStatus  int
+		reactivate    bool
+		expireReceipt bool
 	}{
-		{"lost commit reply", "commit", http.StatusOK, http.StatusUnauthorized, false},
-		{"rollback", "rollback", http.StatusServiceUnavailable, http.StatusOK, false},
-		{"retry after unavailable receipt check", "commit-and-probe", http.StatusServiceUnavailable, http.StatusUnauthorized, false},
-		{"sign-in after unavailable receipt check", "commit-and-probe", http.StatusServiceUnavailable, http.StatusUnauthorized, true},
+		{"lost commit reply", "commit", http.StatusOK, http.StatusUnauthorized, false, false},
+		{"rollback", "rollback", http.StatusServiceUnavailable, http.StatusOK, false, false},
+		{"sign-in after unresolved rollback", "rollback-and-probe", http.StatusServiceUnavailable, http.StatusOK, true, false},
+		{"retry after unavailable receipt check", "commit-and-probe", http.StatusServiceUnavailable, http.StatusUnauthorized, false, false},
+		{"sign-in after unavailable receipt check", "commit-and-probe", http.StatusServiceUnavailable, http.StatusUnauthorized, true, false},
+		{"sign-in after unresolved receipt expires", "commit-and-probe", http.StatusServiceUnavailable, http.StatusUnauthorized, true, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			postgres := harness.StartPostgres(t)
 			postgres.ApplySchema(t, "pin_glide")
 			fake := fakecasdoor.New(t)
-			config, err := pgx.ParseConfig(postgres.DSN)
+			pool, err := sql.Open("pgx", postgres.DSN)
 			if err != nil {
 				t.Fatal(err)
 			}
-			connector := &faultyCommitConnector{Connector: stdlib.GetConnector(*config)}
-			pool := sql.OpenDB(connector)
-			deps := api.Dependencies{Database: pool}
+			defer func() { _ = pool.Close() }()
+			var deps api.Dependencies
 			fake.Configure(t, &deps)
-			service := harness.StartServiceWithDependencies(t, postgres.DSN, deps)
+			connector := &faultyCommitConnector{}
+			service := harness.StartServiceWithDatabaseConnector(t, postgres.DSN, deps, func(base driver.Connector) driver.Connector {
+				connector.Connector = base
+				return connector
+			})
 			sender := webhookLogin(t, service, fake, nil)
 			socket := connectWebhookReceiver(t, service, pool, sender.AccountID)
 			event := webhookFixture(t)
@@ -51,16 +56,27 @@ func TestWebhookResolvesUncertainCommitBeforeAcknowledging(t *testing.T) {
 			connector.fault.Store(&test.fault)
 			postWebhook(t, service, event, fakecasdoor.HookSecret, test.firstStatus)
 			assertWebhookAccess(t, service, sender.UserSession.Token, test.senderStatus)
-			if test.fault == "rollback" && !service.Presence.State("webhook-receiver").Online {
+			rolledBack := test.senderStatus == http.StatusOK
+			if rolledBack && !service.Presence.State("webhook-receiver").Online {
 				t.Fatal("rolled-back revocation took the Receiver offline")
+			}
+			if test.expireReceipt {
+				expireWebhookReceipt(t, pool)
 			}
 			if test.reactivate {
 				fake.StatusFault.Store("")
 				webhookLogin(t, service, fake, &sender.SenderID)
+				if online := service.Presence.State("webhook-receiver").Online; online != rolledBack {
+					t.Fatalf("Receiver online after Sender restoration = %t, want %t", online, rolledBack)
+				}
+				if rolledBack {
+					return
+				}
+				assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusUnauthorized)
 				assertWebhookClose(t, socket)
 				return
 			}
-			if test.fault != "rollback" {
+			if !rolledBack {
 				fake.StatusFault.Store("unavailable")
 				delete(event, "object")
 			}
@@ -69,6 +85,23 @@ func TestWebhookResolvesUncertainCommitBeforeAcknowledging(t *testing.T) {
 			}
 			assertWebhookClose(t, socket)
 		})
+	}
+}
+
+func expireWebhookReceipt(t *testing.T, pool *sql.DB) {
+	t.Helper()
+	policy, err := os.ReadFile("../../../db/scripts/issue_134_1_casdoor_webhook_retention.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(t.Context(), string(policy)); err != nil {
+		t.Fatal(err)
+	}
+	var removed int
+	err = pool.QueryRowContext(t.Context(),
+		`SELECT pin_glide.pin_glide_fn_cleanup_expired_rows(now() + interval '8 days')`).Scan(&removed)
+	if err != nil || removed != 1 {
+		t.Fatalf("retention cleanup removed %d rows, want one receipt: %v", removed, err)
 	}
 }
 
@@ -114,13 +147,13 @@ type faultyCommitTx struct {
 
 func (tx *faultyCommitTx) Commit() error {
 	finish := tx.Tx.Commit
-	if tx.fault == "rollback" {
+	if tx.fault == "rollback" || tx.fault == "rollback-and-probe" {
 		finish = tx.Tx.Rollback
 	}
 	if err := finish(); err != nil {
 		return err
 	}
-	if tx.fault == "commit-and-probe" {
+	if tx.fault == "commit-and-probe" || tx.fault == "rollback-and-probe" {
 		tx.probeError.Store(true)
 	}
 	return io.ErrUnexpectedEOF
