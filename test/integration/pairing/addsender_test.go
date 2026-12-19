@@ -466,15 +466,18 @@ func TestPairingClaimRechecksAuthorityAfterWaitingForSession(t *testing.T) {
 			} else {
 				session, _ = e.addSender(t, paired.ReceiverID, issued.ReceiverToken)
 			}
-			tx := e.lockPairingWork(t, "SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE", session.SessionID)
-			path := "/v2/pairing-sessions/" + session.SessionID + "/authorize"
-			claimed := e.postWhileLocked(t, tx, path, "{}", sender.UserSession.Token)
-			if status, payload := e.post(t, "/v2/auth/logout", "", sender.UserSession.Token); status != http.StatusNoContent {
-				t.Fatalf("logout returned %d: %s", status, payload)
+			tx := e.lockPairingWork(t, "SELECT id FROM pin_glide.identity_sender_registrations WHERE id = $1 FOR UPDATE", sender.SenderID)
+			if _, err := tx.ExecContext(t.Context(), "SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE", session.SessionID); err != nil {
+				t.Fatal(err)
 			}
+			path := "/v2/pairing-sessions/" + session.SessionID + "/authorize"
+			logout := e.postAsync(t.Context(), "/v2/auth/logout", "", sender.UserSession.Token)
+			e.waitForBlocked(t, backendPID(t, tx), 1)
+			claimed := e.postWhileLocked(t, tx, path, "{}", sender.UserSession.Token)
 			if err := tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
+			requireResponse(t, "logout", <-logout, http.StatusNoContent, "")
 			requireResponse(t, "delayed claim", <-claimed, http.StatusUnauthorized, "credential_invalid")
 			if held := e.heldReceivers(t, sender.SenderID); held != 0 {
 				t.Fatalf("rejected claim held %d Receiver slots", held)

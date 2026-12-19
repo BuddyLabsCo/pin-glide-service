@@ -84,6 +84,27 @@ WHERE issuer = $1 AND subject = $2 AND disabled_at IS NOT NULL`, issuer, subject
 	return err
 }
 
+func accountForCredential(ctx context.Context, db *sql.DB, tokenDigest string) (accountSubject, error) {
+	var account accountSubject
+	err := db.QueryRowContext(ctx, `
+SELECT a.id, a.issuer, a.subject
+FROM pin_glide.identity_accounts a
+JOIN pin_glide.identity_sender_registrations s ON s.account_id = a.id
+JOIN pin_glide.identity_credentials c ON c.sender_id = s.id
+WHERE c.token_digest = $1
+UNION ALL
+SELECT a.id, a.issuer, a.subject
+FROM pin_glide.identity_accounts a
+JOIN pin_glide.identity_receiver_registrations r ON r.account_id = a.id
+JOIN pin_glide.identity_receiver_credentials c ON c.receiver_id = r.id
+WHERE c.token_digest = $1
+LIMIT 1`, tokenDigest).Scan(&account.id, &account.issuer, &account.subject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return accountSubject{}, ErrCredentialInvalid
+	}
+	return account, err
+}
+
 func (s *Service) confirmStatusCommit(ctx context.Context, key, issuer, subject string) (completed, disabled bool, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

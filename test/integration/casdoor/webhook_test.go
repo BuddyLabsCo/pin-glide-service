@@ -135,12 +135,15 @@ func TestWebhookRejectsAmbiguousIdentityAndAcceptsCorrection(t *testing.T) {
 	fake.StatusFault.Store("disabled")
 
 	object := event["object"]
-	for _, fields := range []string{
-		`"id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","id":"` + fakecasdoor.Subject + `","owner":"buddylabs"`,
-		`"id":"` + fakecasdoor.Subject + `","owner":"other","OWNER":"buddylabs"`,
+	for _, test := range []struct {
+		fields string
+		status int
+	}{
+		{`"id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","id":"` + fakecasdoor.Subject + `","owner":"buddylabs"`, http.StatusUnprocessableEntity},
+		{`"id":"` + fakecasdoor.Subject + `","owner":"other","OWNER":"buddylabs"`, http.StatusUnauthorized},
 	} {
-		event["object"] = "{" + fields + "}"
-		postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusUnprocessableEntity)
+		event["object"] = "{" + test.fields + "}"
+		postWebhook(t, service, event, fakecasdoor.HookSecret, test.status)
 		assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusOK)
 	}
 	event["object"] = object
@@ -153,6 +156,8 @@ func TestWebhookRejectsAmbiguousIdentityAndAcceptsCorrection(t *testing.T) {
 
 	postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusOK)
 	assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusUnauthorized)
+	event["object"] = `{"id":"` + fakecasdoor.Subject + `","id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","owner":"buddylabs"}`
+	postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusOK)
 	fake.StatusFault.Store("unavailable")
 	postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusOK)
 }
@@ -230,6 +235,13 @@ func dialWebhookReceiver(t *testing.T, service *harness.Service, token string) *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = socket.CloseNow() })
+	deadline := time.Now().Add(3 * time.Second)
+	for !service.Presence.State("webhook-receiver").Online && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !service.Presence.State("webhook-receiver").Online {
+		t.Fatal("Receiver presence did not become online after upgrade")
+	}
 	return socket
 }
 

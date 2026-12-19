@@ -56,8 +56,11 @@ func (s *WebhookSource) Identify(organization, object string) (issuer, subject s
 	if json.Unmarshal([]byte(object), &user) != nil {
 		return "", "", identity.ErrWebhookUnidentifiable
 	}
-	if AmbiguousWebhookFields([]byte(object), "id", "owner") {
-		return "", "", identity.ErrWebhookUnidentifiable
+	if AmbiguousWebhookFields([]byte(object), "owner") {
+		return "", "", identity.ErrCredentialInvalid
+	}
+	if AmbiguousWebhookFields([]byte(object), "id") {
+		return issuer, "", nil
 	}
 	if user.Owner != nil {
 		var owner string

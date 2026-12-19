@@ -116,6 +116,7 @@ func TestNonWebhookInactivityResolvesUncertainCommit(t *testing.T) {
 		status      int
 	}{
 		{"profile lost commit reply", "commit", false, http.StatusUnauthorized},
+		{"profile retries unresolved commit", "commit-and-probe", false, http.StatusServiceUnavailable},
 		{"profile rollback", "rollback", false, http.StatusServiceUnavailable},
 		{"login lost commit reply", "commit", true, http.StatusUnauthorized},
 		{"login unavailable probe", "commit-and-probe", true, http.StatusServiceUnavailable},
@@ -167,12 +168,21 @@ VALUES ('webhook-pairing', $1, 'webhook-receiver', 'active')`, sender.SenderID);
 			}
 
 			committed := test.fault == "commit" || test.fault == "commit-and-probe"
-			if committed {
+			if committed && !(!test.login && test.fault == "commit-and-probe") {
 				assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusUnauthorized)
-			} else {
+			} else if !committed {
 				assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusOK)
 			}
-			if committed && test.status == http.StatusUnauthorized {
+			if !test.login && test.fault == "commit-and-probe" {
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, service.BaseURL+"/v2/self/account", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Authorization", "Bearer "+sender.UserSession.Token)
+				assertHTTPStatus(t, service, request, http.StatusUnauthorized)
+				assertWebhookClose(t, socket)
+			}
+			if committed && test.status == http.StatusUnauthorized && !(!test.login && test.fault == "commit-and-probe") {
 				assertWebhookClose(t, socket)
 			}
 			fake.StatusFault.Store("")
@@ -191,7 +201,7 @@ WHERE p.id = 'webhook-pairing'`).Scan(&receiverState, &pairingState, &revoked)
 			if err != nil || receiverState != "active" || pairingState != "active" || revoked != committed {
 				t.Fatalf("Receiver state = %q, Pairing state = %q, credential revoked = %t, error = %v", receiverState, pairingState, revoked, err)
 			}
-			if committed && test.status == http.StatusServiceUnavailable {
+			if committed && test.status == http.StatusServiceUnavailable && test.fault != "commit-and-probe" {
 				assertWebhookClose(t, socket)
 			}
 			if online := service.Presence.State("webhook-receiver").Online; online == committed {

@@ -145,6 +145,9 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 		if err := lockSender(ctx, tx, request.SenderID); err != nil {
 			return err
 		}
+		if err := s.authenticator.LockSenderTx(ctx, tx, request.SenderID); err != nil {
+			return err
+		}
 		if err := checkAuthority(); err != nil {
 			return err
 		}

@@ -69,6 +69,10 @@ func (a senderAuthenticator) AuthenticateTx(ctx context.Context, tx *sql.Tx, raw
 	return senderID, nil
 }
 
+func (a senderAuthenticator) LockSenderTx(ctx context.Context, tx *sql.Tx, senderID string) error {
+	return credentialOutcome(a.accounts.LockSenderTx(ctx, tx, senderID))
+}
+
 // credentialOutcome restates the identity service's credential results in the
 // pairing domain's own vocabulary, so its transports map one set of causes
 // rather than two.
