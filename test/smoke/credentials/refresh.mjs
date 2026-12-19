@@ -23,7 +23,7 @@ async function orderedAttempts(session) {
   const delayedOriginal = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: initial.refresh.token,
         operationId: firstOperation,
@@ -50,7 +50,7 @@ async function orderedAttempts(session) {
     stale.push(await session.expectProblem(
       {
         method: 'POST',
-        path: '/v2/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: initial.refresh.token,
           operationId: firstOperation,
@@ -64,7 +64,7 @@ async function orderedAttempts(session) {
   const unsupported = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: second.refresh.token,
         operationId: session.newOperationID('order-unsupported'),
@@ -159,7 +159,7 @@ export async function reuseIsolation(session) {
   const outsideWindow = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: initial.refresh.token,
         operationId: operationID,
@@ -172,7 +172,7 @@ export async function reuseIsolation(session) {
   const successorRevoked = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: rotated.refresh.token,
         operationId: session.newOperationID('window-successor'),
@@ -248,7 +248,7 @@ export async function parentExpiry(session) {
   const expiredParent = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: initial.refresh.token,
         operationId: oldOperation,
@@ -289,7 +289,7 @@ export async function refreshLogoutRace(session) {
     })),
     settle(session.request({
       method: 'POST',
-      path: '/v2/auth/logout',
+      path: session.authPaths.logout,
       token: initial.user_session.token,
     })),
   ]);
@@ -323,7 +323,7 @@ export async function refreshLogoutRace(session) {
     refresh: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v2/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: initial.refresh.token,
           operationId: session.newOperationID('race-after-logout'),
@@ -351,7 +351,7 @@ export async function refreshLogoutRace(session) {
     revoked.rotatedRefresh = await session.expectProblem(
       {
         method: 'POST',
-        path: '/v2/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: current.refresh.token,
           operationId: session.newOperationID('race-after-rotated-logout'),

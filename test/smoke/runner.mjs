@@ -145,6 +145,7 @@ async function verifyPort(remote, target) {
 async function check({ target, evidence, onPreflight = () => {} }) {
   const release = await validatePublishedRelease({ target, root });
   target.sourceCommit = release.sourceCommit;
+  target.authPaths = release.authPaths;
   evidence.record({
     scenario: 'published release and contracts',
     status: 'passed',

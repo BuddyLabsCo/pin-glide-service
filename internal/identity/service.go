@@ -105,7 +105,6 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := time.Now().UTC()
 	presented, err := findCredential(ctx, tx, digest(request.RefreshToken))
 	if err != nil {
 		return Bundle{}, err
@@ -126,6 +125,7 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	if err != nil {
 		return Bundle{}, err
 	}
+	now := time.Now().UTC()
 	if credential.RevokedAt != nil {
 		return Bundle{}, ErrCredentialRevoked
 	}
@@ -150,6 +150,11 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	if err != nil {
 		return Bundle{}, err
 	}
+	tokens, err := latestRefreshTokens(ctx, tx, credential)
+	if err != nil {
+		return Bundle{}, err
+	}
+	spent = spent || tokens[0].ID != credential.ID
 	// A higher attempt is a retransmission of the recorded operation only when
 	// it presents the credential that operation consumed. Any other credential
 	// has been consumed by nothing, so the attempt is rejected without
@@ -159,9 +164,16 @@ func (s *Service) Refresh(ctx context.Context, request RefreshRequest) (bundle B
 	}
 	// A consumed token is replayable only as the recovery of the one operation
 	// that may recover it; every other use revokes the family it belongs to.
-	recovering := recorded && recoverable(operation, credential, now)
+	recovering := recorded && len(tokens) == 2 && tokens[1].ID == credential.ID &&
+		tokens[0].RevokedAt == nil && tokens[0].IssuedAt.Equal(operation.CommittedAt) &&
+		recoverable(operation, credential, now)
 	if spent && !recovering {
 		return Bundle{}, revokeForReuse(ctx, tx, credential, now)
+	}
+	if recovering {
+		if err := retireRefreshToken(ctx, tx, tokens[0].ID, now); err != nil {
+			return Bundle{}, err
+		}
 	}
 
 	// The rotation continues the family: it issues fresh M/U/F and leaves the
@@ -235,7 +247,6 @@ func (s *Service) Logout(ctx context.Context, request LogoutRequest) (err error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := time.Now().UTC()
 	// The credential is read twice for the reason renewal reads it twice: the
 	// first read names the Sender to lock, and only the locked read states
 	// whether this credential still authorizes anything.
@@ -257,6 +268,7 @@ func (s *Service) Logout(ctx context.Context, request LogoutRequest) (err error)
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
 	if credential.RevokedAt != nil {
 		return ErrCredentialRevoked
 	}
@@ -265,6 +277,19 @@ func (s *Service) Logout(ctx context.Context, request LogoutRequest) (err error)
 	}
 	if !slices.Contains(allowed, Scope(credential.Scope)) {
 		return ErrCredentialInvalid
+	}
+	if Scope(credential.Scope) == ScopeRefresh {
+		tokens, err := latestRefreshTokens(ctx, tx, credential)
+		if err != nil {
+			return err
+		}
+		spent, err := tokenConsumed(ctx, tx, credential.TokenDigest)
+		if err != nil {
+			return err
+		}
+		if spent || tokens[0].ID != credential.ID {
+			return ErrCredentialRevoked
+		}
 	}
 
 	if err := revokeSenderCredentials(ctx, tx, credential.SenderID, now); err != nil {

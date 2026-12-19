@@ -61,7 +61,7 @@ A login/refresh returns M, U and F with expiry timestamps. Both foreground manag
 
 Each successful refresh issues M and U for three hours and F for seven days. Existing M and U keep their original expirations. Renewal checks local authority and works during Casdoor outages. Once F expires, the Sender needs a new Casdoor sign-in.
 
-Use the approved operation ID and attempt ordering: original attempt 0, at most one uncertain-transport retransmission attempt 1, same operation ID. If attempt 1 reaches the service first while F is still current, it can perform the original rotation; a later attempt 0 is superseded. The 30-second overlap/original-expiry check applies only when a higher attempt uses an already-consumed immediate predecessor. A recorded lower/equal attempt is superseded without new issuance or family revocation. Preserve this guard after later operations advance the family.
+Send attempt 0 first. After an uncertain response, retry once with attempt 1 and the same operation ID. Either attempt can rotate the current F. Attempt 1 can also replace a lost bundle within 30 seconds if the operation's successor is still current and the consumed F remains unexpired. Replacement retires that successor F and preserves earlier M and U until their original expirations. A recorded lower or equal attempt remains superseded after later rotations.
 
 A genuine unexpired spent-token replay revokes the family and its M/U tokens. Unknown/expired tokens do not revoke guessed or unrelated families. PostgreSQL issuance and logout are serialized. The client atomically stores a new bundle, persists pending-operation state, and rejects callbacks from an old local login/logout generation.
 
@@ -297,7 +297,7 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | GET /v1/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
 | GET /health | No body | 200 {status: ok}; unavailable service/database returns sanitized 503 |
 
-Send credential-bearing success responses with `Cache-Control: no-store`. Return tokens only to the authorized holder. For ordinary logout, supply one credential. Send M or U as a bearer credential, or F in the `refreshToken` body field. F can authorize logout after M and U expire. Ordinary logout preserves the registration, Pairings and Casdoor browser session.
+Send credential-bearing success responses with `Cache-Control: no-store`. Return tokens only to the authorized holder. For ordinary logout, supply one credential. Send M or U as a bearer credential, or the current F in the `refreshToken` body field. A consumed F returns `401 credential_revoked` and leaves the family active. Ordinary logout preserves the registration, Pairings and Casdoor browser session.
 
 `switch_account` requires M. The Service revokes the Sender's family, removes its Pairings and cancels its unfinished Pairing Sessions and temporary issuance grants in one transaction. After receiving 204, clear the old identity and Pairing keys and start sign-in without a `senderId`. A lost response leaves remote cleanup unconfirmed.
 

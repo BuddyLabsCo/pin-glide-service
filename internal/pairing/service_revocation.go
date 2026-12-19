@@ -163,6 +163,16 @@ func (s *Service) senderTransaction(ctx context.Context, senderID string, now ti
 		if err := lockSenderAccountForCleanup(ctx, tx, senderID); err != nil {
 			return err
 		}
+		// Redemption and Receiver revocation lock the Receiver before its grants.
+		receivers, err := senderGrantReceiverIDs(ctx, tx, senderID, now)
+		if err != nil {
+			return err
+		}
+		for _, receiver := range receivers {
+			if err := lockReceiver(ctx, tx, receiver); err != nil {
+				return err
+			}
+		}
 		grants, err := lockSenderGrants(ctx, tx, senderID, now)
 		if err != nil {
 			return err

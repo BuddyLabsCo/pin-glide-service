@@ -125,7 +125,7 @@ jobs:
           go test -tags=integration ./test/integration/identity ./test/integration/pairing ./test/integration/model \
             -run '^(TestCasdoorLoginRollsBackWhenCredentialStorageFails|TestSenderLoginRejectsInvalidDeviceNames|TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender|TestModelCredentialsRejectSenderAuthority)$'
           go test -tags=integration ./test/integration/identity ./test/integration/pairing \
-            -run '^Test(Refresh|Logout|SenderInventory|AccountSwitch|RestoredSenderRenewsDuringCasdoorOutage)'
+            -run '^Test(Refresh|Logout|SenderInventory|AccountSwitch|RestoredSenderRenewsDuringCasdoorOutage|RevokedSenderCannotActOnItsOwnRegistration)'
 
   build:
     name: Build and upload evidence

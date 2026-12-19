@@ -27,7 +27,7 @@ export async function preExistingRevokedFamily(session) {
   const priorRefresh = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: prior.refresh.token,
         operationId: session.newOperationID('superseded-prior'),
@@ -78,7 +78,7 @@ export async function permanentAndFailureOutcomes(session) {
     refresh: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v2/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: session.token('permanent', 'refresh'),
           operationId: session.newOperationID('permanent-refresh'),
@@ -94,14 +94,14 @@ export async function permanentAndFailureOutcomes(session) {
       'device_registration_revoked',
     ),
     logout: await session.expectProblem(
-      { method: 'POST', path: '/v2/auth/logout', token: session.token('permanent', 'user_session') },
+      { method: 'POST', path: session.authPaths.logout, token: session.token('permanent', 'user_session') },
       409,
       'device_registration_revoked',
     ),
     switchAccount: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v2/auth/logout',
+        path: session.authPaths.logout,
         token: session.token('permanent', 'user_session'),
         body: { mode: 'switch_account' },
       },

@@ -5,6 +5,7 @@ import { credentialLifetimeInterval, fixtureSender, renderBootstrapSQL } from '.
 import { cleanupSession } from './fixture-cleanup.mjs';
 import { SmokeProblem } from './http.mjs';
 import { openWebSocket } from './websocket.mjs';
+import { localAuthPaths } from './scenario-contract.mjs';
 
 function credential(sender, scope) {
   const found = sender.credentials.find(item => item.scope === scope);
@@ -15,6 +16,7 @@ function credential(sender, scope) {
 export class SmokeSession {
   constructor({ target, remote, http, evidence, plan, retentionCleanup = null }) {
     this.target = target;
+    this.authPaths = target.authPaths ?? localAuthPaths;
     this.remote = remote;
     this.http = http;
     this.evidence = evidence;
@@ -187,7 +189,7 @@ export class SmokeSession {
     const sender = this.sender(label);
     return this.request({
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: this.authPaths.refresh,
       body: {
         refreshToken: token || credential(sender, 'refresh').token,
         operationId: operationID,
@@ -232,7 +234,7 @@ export class SmokeSession {
     const attempt = options.attempt ?? 0;
     const request = {
       method: 'POST',
-      path: '/v2/auth/refresh',
+      path: this.authPaths.refresh,
       body: {
         refreshToken: options.token || this.token(label, 'refresh'),
         operationId: operationID,

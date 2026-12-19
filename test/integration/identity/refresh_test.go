@@ -7,6 +7,7 @@ package identity_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -225,6 +226,27 @@ func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 	if recovered.Refresh.Token == rotated.Refresh.Token {
 		t.Error("recovery replayed the lost bundle instead of minting a replacement")
 	}
+	refreshFails(t, environment, rotated.Refresh.Token, "operation-discarded", 0,
+		http.StatusUnauthorized, "credential_revoked")
+	for _, access := range []struct {
+		token  string
+		scope  identity.Scope
+		expiry time.Time
+	}{
+		{rotated.UserSession.Token, identity.ScopeUserSession, rotated.UserSession.ExpiresAt},
+		{rotated.Uploader.Token, identity.ScopeUploader, rotated.Uploader.ExpiresAt},
+	} {
+		authorizes(t, environment, access.token, access.scope)
+		var storedExpiry time.Time
+		if err := environment.pool.QueryRowContext(t.Context(),
+			`SELECT expires_at FROM pin_glide.identity_credentials WHERE token_digest = $1`,
+			fmt.Sprintf("%x", sha256.Sum256([]byte(access.token)))).Scan(&storedExpiry); err != nil {
+			t.Fatal(err)
+		}
+		if delta := storedExpiry.Sub(access.expiry); delta <= -time.Microsecond || delta >= time.Microsecond {
+			t.Errorf("recovery changed %s expiry from %s to %s", access.scope, access.expiry, storedExpiry)
+		}
+	}
 
 	// The accepted replacement carries the family forward.
 	continued := refreshOK(t, environment, recovered.Refresh.Token, "operation-b", 0)
@@ -247,6 +269,18 @@ func TestRefreshRotatesTheBundleAndRecoversOneLostResponse(t *testing.T) {
 		rotated.Refresh.Token, recovered.Refresh.Token, continued.Refresh.Token, slid.Refresh.Token); stored != 0 {
 		t.Errorf("%d credential rows contain a raw renewal credential", stored)
 	}
+}
+
+func TestRefreshRecoveryRejectsAPredecessorAfterAnotherRotation(t *testing.T) {
+	e := startLogin(t)
+	e.provider.Accept("code-old-predecessor", identity.Identity{AppID: "wx-app", OpenID: "old-predecessor"})
+	initial := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-old-predecessor"}`)
+	first := refreshOK(t, e, initial.Refresh.Token, "first", 0)
+	current := refreshOK(t, e, first.Refresh.Token, "second", 0)
+	refreshFails(t, e, initial.Refresh.Token, "first", 0, http.StatusConflict, "operation_superseded")
+	authorizes(t, e, current.UserSession.Token, identity.ScopeUserSession)
+	refreshFails(t, e, initial.Refresh.Token, "first", 1, http.StatusUnauthorized, "refresh_reuse_detected")
+	refreshFails(t, e, current.Refresh.Token, "third", 0, http.StatusUnauthorized, "credential_revoked")
 }
 
 // The attempt order of one operation decides the outcome: attempt 1 performs

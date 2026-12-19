@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
 // switchAccountBody is the wire body of one Account switch.
@@ -415,16 +416,9 @@ func TestAccountSwitchRejectsAClaimWaitingForCleanup(t *testing.T) {
 		WHERE id = 'session-switch-existing' FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
-	waitForLock := func(query string) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for e.count(t, `SELECT count(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE $1`, query) == 0 {
-			if time.Now().After(deadline) {
-				t.Fatal("request never waited for the transaction lock")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+	var blocker int
+	if err := tx.QueryRowContext(t.Context(), "SELECT pg_backend_pid()").Scan(&blocker); err != nil {
+		t.Fatal(err)
 	}
 	type response struct {
 		status  int
@@ -440,9 +434,9 @@ func TestAccountSwitchRejectsAClaimWaitingForCleanup(t *testing.T) {
 		return done
 	}
 	switched := post(logoutPath, switchAccountBody)
-	waitForLock("%authorized_sender_id = $1%FOR UPDATE%")
+	switchBackend := harness.WaitForBlockedBackend(t, e.pool, blocker)
 	claimed := post("/v1/pairing-sessions/session-switch-unclaimed/authorize", "{}")
-	waitForLock("%FOR SHARE OF a%")
+	harness.WaitForBlockedBackend(t, e.pool, switchBackend)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}

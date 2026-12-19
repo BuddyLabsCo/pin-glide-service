@@ -73,7 +73,7 @@ export async function scenarioAuthority(session, context) {
     // credentials, so its arrival still completes with the frozen authority.
     const logoutResponse = await session.request({
       method: 'POST',
-      path: '/v2/auth/logout',
+      path: session.authPaths.logout,
       body: { refreshToken: session.token('order', 'refresh') },
     });
     if (logoutResponse.status !== 204) throw new Error(`Logout returned ${logoutResponse.status}`);
