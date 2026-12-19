@@ -155,7 +155,8 @@ export async function reuseIsolation(session) {
   const initial = snapshot(session.sender('window'));
   const operationID = session.newOperationID('window-expired-recovery');
   const rotated = await session.refresh('window', { operationID, attempt: 0 });
-  await session.remote.sql(renderAgeRefreshOperationSQL(session.plan, 'window', operationID));
+  const successorDigest = createHash('sha256').update(rotated.refresh.token).digest('hex');
+  await session.remote.sql(renderAgeRefreshOperationSQL(session.plan, 'window', operationID, successorDigest));
   const outsideWindow = await session.expectProblem(
     {
       method: 'POST',

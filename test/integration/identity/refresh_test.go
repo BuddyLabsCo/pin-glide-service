@@ -435,19 +435,38 @@ func TestRefreshRejectsUnknownAndExpiredTokensWithoutRevoking(t *testing.T) {
 func TestRefreshRecoveryIsBoundedByOverlapAndParentExpiry(t *testing.T) {
 	environment := startLogin(t)
 	environment.provider.Accept("code-window", identity.Identity{AppID: "wx-app", OpenID: "openid-window"})
-	environment.provider.Accept("code-parent-expiry", identity.Identity{AppID: "wx-app", OpenID: "openid-parent-expiry"})
 	windowed := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
-	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-parent-expiry"}`)
+	inside := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
+	expiring := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-window"}`)
+
+	age := func(successor refreshResponse, elapsed time.Duration) {
+		t.Helper()
+		issuedAt := time.Now().UTC().Add(-elapsed)
+		environment.exec(t, `UPDATE pin_glide.identity_refresh_operations
+			SET committed_at = $3 WHERE sender_id = $1 AND operation_id = $2`,
+			successor.SenderID, successor.OperationID, issuedAt)
+		environment.exec(t, `UPDATE pin_glide.identity_credentials
+			SET issued_at = $2, expires_at = $2::timestamptz + (expires_at - issued_at)
+			WHERE token_digest = $1`, fmt.Sprintf("%x", sha256.Sum256([]byte(successor.Refresh.Token))), issuedAt)
+	}
+
+	first := refreshOK(t, environment, inside.Refresh.Token, "operation-inside-window", 0)
+	age(first, 29*time.Second)
+	recovered := refreshOK(t, environment, inside.Refresh.Token, "operation-inside-window", 1)
+	if recovered.Refresh.Token == first.Refresh.Token {
+		t.Fatal("the in-window retry did not issue a replacement refresh credential")
+	}
 
 	// Past the overlap the consumed token is genuine reuse of a spent token.
 	overlapped := refreshOK(t, environment, windowed.Refresh.Token, "operation-window", 0)
-	environment.exec(t, `UPDATE pin_glide.identity_refresh_operations
-		SET committed_at = now() - interval '31 seconds'
-		WHERE sender_id = $1 AND operation_id = $2`, windowed.SenderID, "operation-window")
+	age(overlapped, 31*time.Second)
 	refreshFails(t, environment, windowed.Refresh.Token, "operation-window", 1,
 		http.StatusUnauthorized, "refresh_reuse_detected")
 	refreshFails(t, environment, overlapped.Refresh.Token, "operation-after-window", 0,
 		http.StatusUnauthorized, "credential_revoked")
+	noAuthority(t, environment, overlapped.UserSession.Token, identity.ScopeUserSession)
+	noAuthority(t, environment, overlapped.Uploader.Token, identity.ScopeUploader)
+	refreshOK(t, environment, recovered.Refresh.Token, "operation-after-recovery", 0)
 
 	// A consumed token that has reached its own expiry is an expired
 	// credential instead, and it revokes nothing: the family keeps its
