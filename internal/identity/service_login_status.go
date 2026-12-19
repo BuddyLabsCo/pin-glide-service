@@ -17,6 +17,8 @@ var statusLockSeed = maphash.MakeSeed()
 type LoginVerifier interface {
 	VerifyLogin(ctx context.Context, idToken, nonceDigest string) (VerifiedLogin, error)
 	LookupActive(ctx context.Context, subject string) (bool, error)
+	// LookupProfile returns nil without an error for confirmed inactivity.
+	LookupProfile(ctx context.Context, issuer, subject string) (*AccountProfile, error)
 }
 
 type VerifiedLogin struct {
@@ -132,14 +134,14 @@ func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifi
 	if err != nil || active {
 		return err
 	}
-	if err := s.disableAccount(ctx, proof, disable); err != nil {
+	if err := s.disableAccount(ctx, proof.Issuer, proof.Subject, disable); err != nil {
 		return err
 	}
 	return ErrCredentialInvalid
 }
 
-func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disable DisableAccount) error {
-	// A confirmed status applies even if the client stops waiting for login.
+func (s *Service) disableAccount(ctx context.Context, issuer, subject string, disable DisableAccount) error {
+	// A confirmed status applies even if the client stops waiting.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	tx, err := s.pool.BeginTx(ctx, nil)
@@ -148,7 +150,7 @@ func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disab
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC()
-	accountID, err := markAccountDisabled(ctx, tx, proof, now)
+	accountID, err := markAccountDisabled(ctx, tx, issuer, subject, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

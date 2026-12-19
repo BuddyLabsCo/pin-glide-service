@@ -123,7 +123,7 @@ SELECT (SELECT count(*) FROM pin_glide.identity_accounts),
 	for _, test := range []struct {
 		path, method string
 	}{
-		{"/v1/self/account", http.MethodGet},
+		{"/v2/self/account", http.MethodGet},
 		{"/v2/model/credentials", http.MethodPost},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), test.method, service.BaseURL+test.path, nil)

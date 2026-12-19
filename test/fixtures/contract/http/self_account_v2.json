@@ -1,13 +1,13 @@
 {
   "operationId": "GetSelfAccount",
-  "path": "/v1/self/account",
+  "path": "/v2/self/account",
   "method": "get",
   "success": {
     "schema": "AccountProfile",
     "status": "200",
-    "required": ["accountId", "avatarUrl", "nickname"]
+    "required": ["email", "email_verified", "name", "picture", "preferred_username", "sub"]
   },
-  "nullable": ["avatarUrl", "nickname"],
+  "nullable": {"email": "string", "email_verified": "boolean", "name": "string", "picture": "string", "preferred_username": "string"},
   "errors": {
     "401": ["credential_missing", "credential_invalid", "credential_expired"],
     "409": ["device_registration_revoked"],

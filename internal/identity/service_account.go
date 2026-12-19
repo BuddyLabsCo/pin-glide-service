@@ -2,24 +2,76 @@ package identity
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 )
 
-// OwnAccount accepts only M or current R authority. Receiver reads do not admit
-// a connection or consume the credential's outstanding issuance grant.
-func (s *Service) OwnAccount(ctx context.Context, credential string) (profile AccountProfile, err error) {
-	senderID, err := s.Authenticate(ctx, credential, ScopeUserSession)
-	if err != nil && !errors.Is(err, ErrCredentialInvalid) {
+// OwnAccount reads the current profile using M or current R authority.
+func (s *Service) OwnAccount(ctx context.Context, credential string, verifier LoginVerifier, disable DisableAccount) (_ AccountProfile, err error) {
+	defer func() {
+		if err != nil && !isOutcome(err) && !errors.Is(err, ErrStorageUnavailable) {
+			err = fmt.Errorf("%w: %w", ErrStorageUnavailable, err)
+		}
+	}()
+
+	account, err := s.authorizeAccountRead(ctx, credential)
+	if err != nil {
 		return AccountProfile{}, err
 	}
-	if err == nil {
-		profile, err = accountForSender(ctx, s.pool, senderID)
-	} else {
-		profile, err = accountForReceiverCredential(ctx, s.pool, digest(credential))
+	if verifier == nil || disable == nil {
+		return AccountProfile{}, ErrLoginIntegrationUnavailable
 	}
-	if err != nil && !isOutcome(err) {
-		return AccountProfile{}, fmt.Errorf("%w: %w", ErrStorageUnavailable, err)
+
+	unlock := s.lockAccountStatus(account.subject)
+	defer unlock()
+	// Authority can change while this request waits behind another status lookup.
+	current, err := s.authorizeAccountRead(ctx, credential)
+	if err != nil {
+		return AccountProfile{}, err
 	}
-	return profile, err
+	if current != account {
+		return AccountProfile{}, ErrCredentialInvalid
+	}
+
+	live, err := verifier.LookupProfile(ctx, account.issuer, account.subject)
+	if err != nil {
+		return AccountProfile{}, err
+	}
+	if live == nil {
+		if err := s.disableAccount(ctx, account.issuer, account.subject, disable); err != nil {
+			return AccountProfile{}, err
+		}
+		return AccountProfile{}, ErrCredentialInvalid
+	}
+
+	current, err = s.authorizeAccountRead(ctx, credential)
+	if err != nil {
+		return AccountProfile{}, err
+	}
+	if current != account {
+		return AccountProfile{}, ErrCredentialInvalid
+	}
+	return *live, nil
+}
+
+func (s *Service) authorizeAccountRead(ctx context.Context, credential string) (accountSubject, error) {
+	if credential == "" {
+		return accountSubject{}, ErrCredentialMissing
+	}
+	// Resolve Sender authority and its Account from one snapshot.
+	tx, err := s.pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return accountSubject{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	senderID, err := s.AuthenticateTx(ctx, tx, credential, ScopeUserSession)
+	switch {
+	case err == nil:
+		return accountForSender(ctx, tx, senderID)
+	case errors.Is(err, ErrCredentialInvalid):
+		return accountForReceiverCredential(ctx, tx, digest(credential))
+	default:
+		return accountSubject{}, err
+	}
 }
