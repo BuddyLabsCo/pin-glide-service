@@ -361,20 +361,6 @@ func requireOwnedReceiver(ctx context.Context, tx *sql.Tx, receiverID, senderID 
 	return nil
 }
 
-// claimedReceiverAccount returns the Account a Receiver registration belongs
-// to. An unknown, unclaimed or revoked registration reports the same outcome,
-// so a caller cannot confirm another Account's Receivers.
-func claimedReceiverAccount(ctx context.Context, tx *sql.Tx, receiverID string) (string, error) {
-	account, state, err := lockRegistration(ctx, tx, receiverID)
-	if err != nil {
-		return "", err
-	}
-	if state == string(RegistrationRevoked) || account == "" {
-		return "", ErrReceiverNotOwned
-	}
-	return account, nil
-}
-
 // authorizeParticipant reports whether the presented credential belongs to
 // this session and may cancel it. The owning Sender uses M; the Receiver side
 // uses the restricted B.

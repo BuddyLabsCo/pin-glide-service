@@ -73,8 +73,11 @@ func (s *Service) create(ctx context.Context, tx *sql.Tx, request CreateRequest,
 		if request.ReceiverID == "" {
 			return creation{}, ErrInvalidMode
 		}
-		// Recovery acts on a Receiver that already has an owning Account; an
-		// unknown, unclaimed or revoked one is not visible to anyone.
+		// Take the same Receiver lock as Account disablement so a recovery
+		// commits before grant cancellation or sees the Account as inactive.
+		if err := lockReceiver(ctx, tx, receiverID); err != nil {
+			return creation{}, err
+		}
 		if _, err := claimedReceiverAccount(ctx, tx, receiverID); err != nil {
 			return creation{}, err
 		}

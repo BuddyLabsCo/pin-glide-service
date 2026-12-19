@@ -134,6 +134,12 @@ func New(t *testing.T) *Fake {
 		switch fault {
 		case "unavailable":
 			sendJSON(w, map[string]any{"status": "error", "msg": ClientSecret})
+		case "unauthorized":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "ambiguous":
+			sendJSON(w, map[string]any{"status": "ok", "data": map[string]any{"id": subject, "owner": "buddylabs", "isForbidden": true}})
+		case "timeout":
+			<-r.Context().Done()
 		case "absent":
 			sendJSON(w, map[string]any{"status": "ok", "data": nil})
 		default:

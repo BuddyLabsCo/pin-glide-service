@@ -1021,7 +1021,7 @@ paths:
         - identity
   /v2/auth/login/complete:
     post:
-      description: Verifies a signed Casdoor ID token and confirms active status in the configured Organization. Consumes the context and issues credentials atomically. Omit senderId to register a new Sender. Restoring an owned active Sender saves the validated name, preserves Pairings and replaces the credential family. An unknown or foreign Sender ID returns 404 resource_not_found. An owned, permanently closed Sender returns 409 device_registration_revoked. Start a new login if the response is lost. The response is never cacheable.
+      description: Verifies a signed Casdoor ID token and confirms active status in the configured Organization. Confirmed inactivity returns 401 credential_invalid and revokes all Account credentials and unfinished Pairing work. Device Registrations and established Pairings are preserved. An inconclusive lookup returns 503 service_unavailable and preserves local authority. Consumes the context and issues credentials atomically. Omit senderId to register a new Sender. Restoring an owned active Sender saves the validated name, preserves Pairings and replaces the credential family. An unknown or foreign Sender ID returns 404 resource_not_found. An owned, permanently closed Sender returns 409 device_registration_revoked. Start a new login if the response is lost. The response is never cacheable.
       operationId: PostAuthLoginComplete
       requestBody:
         content:
@@ -1220,7 +1220,7 @@ paths:
         - identity
   /v2/pairing-sessions:
     post:
-      description: Creates one mode-fixed session that lives five minutes and hands its restricted credential only to the Receiver-side peer. new_receiver allocates a Receiver. add_sender attaches one more Sender to the Receiver named by receiverId and authenticates with that Receiver's own current credential in the Authorization header; presenting it proves possession and consumes any issuance grant still outstanding, and it authorizes no other Receiver. recover_receiver acts on an existing Receiver and takes no credential at creation. The Sender that approves the session supplies its own authority when it claims the session. Failures report 401 credential_missing or credential_invalid for add_sender, 404 resource_not_found for a Receiver the credential does not authenticate, 422 validation_failed for a mode and target that do not match, or 503 service_unavailable.
+      description: Creates one mode-fixed session that lives five minutes and hands its restricted credential only to the Receiver-side peer. new_receiver allocates a Receiver. add_sender attaches one more Sender to the Receiver named by receiverId and authenticates with that Receiver's own current credential in the Authorization header; presenting it proves possession and consumes any issuance grant still outstanding, and it authorizes no other Receiver. recover_receiver acts on an existing Receiver and takes no credential at creation. The Sender that approves the session supplies its own authority when it claims the session. Failures report 401 credential_missing or credential_invalid for add_sender, 404 resource_not_found for an unavailable Receiver, 422 validation_failed for a mode and target that do not match, or 503 service_unavailable.
       operationId: PostPairingSessions
       requestBody:
         content:

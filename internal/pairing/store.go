@@ -242,6 +242,21 @@ func senderAccount(ctx context.Context, db qrm.Queryable, senderID string) (stri
 	return row.AccountID, err
 }
 
+// claimedReceiverAccount hides registrations that cannot authorize recovery.
+func claimedReceiverAccount(ctx context.Context, tx *sql.Tx, receiverID string) (string, error) {
+	var accountID string
+	err := tx.QueryRowContext(ctx, `
+SELECT r.account_id
+FROM pin_glide.identity_receiver_registrations r
+JOIN pin_glide.identity_accounts a ON a.id = r.account_id
+WHERE r.id = $1 AND r.state = 'active' AND a.disabled_at IS NULL
+FOR UPDATE OF r`, receiverID).Scan(&accountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrReceiverNotOwned
+	}
+	return accountID, err
+}
+
 // digest returns the persisted form of a restricted credential value.
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))

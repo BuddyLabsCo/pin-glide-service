@@ -21,7 +21,8 @@ No offline ciphertext backlog, historical SMS API, server-side inference, additi
 - Each verified Casdoor issuer and subject UUID maps to one internal Account ID. A new subject gets a separate Account even when a name or email is reused.
 - Sender starts sign-in with `POST /v2/auth/login/init`, then uses the system browser and S256 PKCE. It sends the signed ID token, context ID and device name to `POST /v2/auth/login/complete`.
 - Service checks the signature, issuer, audience, token times, UUID subject and login nonce. It confirms active status by UUID in the configured Organization using the Application's server-side client secret.
-- Confirmed inactivity revokes credentials and cancels unfinished Pairing work while preserving Device Registrations and established Pairings. An inconclusive lookup returns 503 and leaves local state intact.
+- Confirmed disablement, soft deletion and conclusive absence apply the same Account status rule. The Service revokes every device credential, cancels unfinished Pairing work, and ends affected WebSocket connections with code 1008. Device Registrations and established Pairings remain available. An inconclusive lookup returns 503 and leaves local authority intact.
+- A verified login can restore a Sender when Casdoor confirms the same UUID is active again. Old credentials stay revoked, and individually closed Device Registrations stay closed.
 - `GET /v1/self/account` accepts Sender M or an active current-generation Receiver R. It returns the internal Account ID and any existing legacy display fields. New Accounts have null display fields.
 - Service assigns a distinct registration ID to each app installation. Omit `senderId` to register a new Sender. With a saved ID, Service restores only an owned active registration.
 - Ordinary Sender logout stops new local forwarding and revokes its service credentials while preserving its Pairings and local pairing keys.
