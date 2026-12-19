@@ -39,6 +39,7 @@ type Fake struct {
 	Server                *httptest.Server
 	signer                jose.Signer
 	StatusFault           atomic.Value
+	RawStatusReply        atomic.Pointer[string]
 	StatusLookups         atomic.Int32
 	Profile               atomic.Value
 	StatusReplyAfter      atomic.Int64
@@ -198,6 +199,11 @@ func (f *Fake) getUser(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if raw := f.RawStatusReply.Load(); raw != nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(*raw))
+		return
 	}
 	switch fault {
 	case "unavailable":

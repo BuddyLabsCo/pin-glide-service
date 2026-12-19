@@ -3,6 +3,7 @@ package casdoor
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
+
+var casdoorFieldMatching = jsonv2.JoinOptions(jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true))
 
 func (v *LoginVerifier) LookupActive(ctx context.Context, subject string) (bool, error) {
 	user, err := v.lookupActiveUser(ctx, subject)
@@ -32,7 +35,7 @@ func (v *LoginVerifier) LookupProfile(ctx context.Context, issuer, subject strin
 		Email         string `json:"email"`
 		EmailVerified *bool  `json:"emailVerified"`
 	}
-	if err := json.Unmarshal(user, &fields); err != nil {
+	if err := jsonv2.Unmarshal(user, &fields, casdoorFieldMatching); err != nil {
 		return nil, identity.ErrLoginIntegrationUnavailable
 	}
 	if fields.Email == "" {
@@ -70,11 +73,16 @@ func (v *LoginVerifier) lookupActiveUser(ctx context.Context, subject string) (j
 		return nil, identity.ErrLoginIntegrationUnavailable
 	}
 	request.SetBasicAuth(v.clientID, secret)
+	var body json.RawMessage
+	if !v.readResponse(request, &body) {
+		return nil, identity.ErrLoginIntegrationUnavailable
+	}
+	// Reject duplicate members before interpreting a reply as confirmed inactivity.
 	var result struct {
 		Status string          `json:"status"`
 		Data   json.RawMessage `json:"data"`
 	}
-	if !v.readResponse(request, &result) || result.Status != "ok" || result.Data == nil {
+	if jsonv2.Unmarshal(body, &result, casdoorFieldMatching) != nil || result.Status != "ok" || result.Data == nil {
 		return nil, identity.ErrLoginIntegrationUnavailable
 	}
 	var user *struct {
@@ -83,7 +91,7 @@ func (v *LoginVerifier) lookupActiveUser(ctx context.Context, subject string) (j
 		Forbidden *bool  `json:"isForbidden"`
 		Deleted   *bool  `json:"isDeleted"`
 	}
-	if json.Unmarshal(result.Data, &user) != nil {
+	if jsonv2.Unmarshal(result.Data, &user, casdoorFieldMatching) != nil {
 		return nil, identity.ErrLoginIntegrationUnavailable
 	}
 	if user == nil {

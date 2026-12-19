@@ -35,7 +35,11 @@ func RegisterOwnAccount(api huma.API, service *domain.Service, verifier domain.L
 		Description: "Accepts a Sender M credential or an active current-generation Receiver R credential. Rejects U, F and restricted Pairing credentials before lookup. " +
 			"Derives the verified subject from the credential and checks it live in the configured Casdoor Organization. Rechecks authority before returning the profile. " +
 			"Unavailable optional fields are null. An inconclusive lookup returns 503. Confirmed inactivity revokes Account access. " +
-			"Responses are never cached. Successful reads do not consume Receiver issuance grants or change Receiver Presence.",
+			"Responses are never cached. Successful reads do not consume Receiver issuance grants or change Receiver Presence.\n\n" +
+			"- **401** `credential_missing` for an absent credential, `credential_invalid` for an unusable credential or confirmed Account inactivity, or `credential_expired` for an expired credential.\n" +
+			"- **409** `device_registration_revoked` for a permanently revoked Sender registration.\n" +
+			"- **500** `internal_error` for an unexpected Service failure.\n" +
+			"- **503** `service_unavailable` when lookup or storage is unavailable or Casdoor status is inconclusive.",
 		Security: []map[string][]string{{"bearerAuth": {}}},
 		Errors:   []int{http.StatusUnauthorized, http.StatusConflict, http.StatusServiceUnavailable},
 	}, func(ctx context.Context, _ *struct{}) (*accountOutput, error) {

@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -46,6 +47,11 @@ type environment struct {
 // start composes the service against the shipped schema.
 func start(t *testing.T) *environment {
 	t.Helper()
+	return startWithLogger(t, nil)
+}
+
+func startWithLogger(t *testing.T, logger *slog.Logger) *environment {
+	t.Helper()
 
 	postgres := harness.StartPostgres(t)
 	postgres.ApplySchema(t, "pin_glide")
@@ -59,7 +65,7 @@ func start(t *testing.T) *environment {
 	provider := wechatfake.New()
 	qqProvider := qqfake.New()
 	casdoor := fakecasdoor.New(t)
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}}
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}, Logger: logger}
 	casdoor.Configure(t, &deps)
 	return &environment{
 		casdoor:     casdoor,
@@ -289,8 +295,9 @@ func readFrame(t *testing.T, socket *websocket.Conn, into any) {
 
 // problem is the decoded whole-request failure payload.
 type problem struct {
-	Status int    `json:"status"`
-	Code   string `json:"code"`
+	Status    int    `json:"status"`
+	Code      string `json:"code"`
+	RequestID string `json:"requestId"`
 }
 
 // bundle is the decoded login success payload.

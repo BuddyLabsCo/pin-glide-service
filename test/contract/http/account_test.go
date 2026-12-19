@@ -1,8 +1,8 @@
 package http_test
 
 import (
+	"regexp"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -39,11 +39,30 @@ func TestPublishedOwnAccountContract(t *testing.T) {
 	if _, ok := security[0].(map[string]any)["bearerAuth"]; !ok {
 		t.Fatal("Account lookup does not require Bearer authentication")
 	}
-	assertFailureStatuses(t, publishedFailureStatuses(t, operation), fixtureStatuses(fixture.Errors))
-	text, _ := operation["description"].(string)
-	for _, phrase := range []string{"Sender M", "Receiver R", "null", "Casdoor Organization", "issuance grants", "never cached"} {
-		if !strings.Contains(text, phrase) {
-			t.Errorf("Account authorization/cache policy omits %q", phrase)
+	assertOwnAccountErrors(t, operation, fixture.Errors)
+}
+
+func assertOwnAccountErrors(t *testing.T, operation map[string]any, accepted map[string][]string) {
+	t.Helper()
+	assertFailureStatuses(t, publishedFailureStatuses(t, operation), fixtureStatuses(accepted))
+	descriptionText, _ := operation["description"].(string)
+	statusLine := regexp.MustCompile(`(?m)^- \*\*([0-9]{3})\*\* (.+)$`)
+	errorCode := regexp.MustCompile("`([a-z_]+)`")
+	publishedCodes := make(map[string][]string)
+	for _, line := range statusLine.FindAllStringSubmatch(descriptionText, -1) {
+		for _, match := range errorCode.FindAllStringSubmatch(line[2], -1) {
+			publishedCodes[line[1]] = append(publishedCodes[line[1]], match[1])
+		}
+	}
+	if len(publishedCodes) != len(accepted) {
+		t.Errorf("published Account error mappings = %v, want %v", publishedCodes, accepted)
+	}
+	for status, want := range accepted {
+		got := publishedCodes[status]
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("published Account error codes for %s = %v, want %v", status, got, want)
 		}
 	}
 }
