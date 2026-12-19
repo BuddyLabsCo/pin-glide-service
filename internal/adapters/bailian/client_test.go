@@ -44,6 +44,12 @@ func TestTemporaryKeyMapsProviderAnswersToOutcomes(t *testing.T) {
 			wantErr: model.ErrProvider,
 		},
 		{
+			name:    "provider reflects the Authorization header",
+			status:  http.StatusOK,
+			body:    fmt.Sprintf(`{"token":"Bearer sk-parent","expires_at":%d}`, actualExpiry),
+			wantErr: model.ErrProvider,
+		},
+		{
 			name:    "provider rejects the parent key",
 			status:  http.StatusUnauthorized,
 			body:    `{"code":"InvalidApiKey","message":"Invalid API-key provided.","request_id":"req-one"}`,

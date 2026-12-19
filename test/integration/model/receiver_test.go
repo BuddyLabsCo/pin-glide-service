@@ -126,6 +126,39 @@ func TestModelCredentialsHTTPFailures(t *testing.T) {
 	e.fails(t, receiver.ReceiverToken, http.StatusBadGateway, "model_provider_error", rejectedKey)
 }
 
+func TestModelCredentialsRetryAfterReceiverRegistrationLockTimeout(t *testing.T) {
+	t.Setenv("PGOPTIONS", "-c lock_timeout=250ms")
+	e := start(t)
+	e.configure(t, "llm-workspace", "qwen3.7-flash")
+	e.mint.Answer(model.Credential{APIKey: "synthetic-retry-key", ExpiresAt: time.Now().Add(5 * time.Minute)})
+	sender := e.sender(t, "model-owner", "model-owner", "")
+	receiver := e.pairReceiver(t, sender.UserSession.Token)
+
+	tx, err := e.pool.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var lockedID string
+	if err := tx.QueryRowContext(t.Context(), `
+SELECT id FROM pin_glide.identity_receiver_registrations WHERE id = $1 FOR UPDATE`, receiver.ReceiverID).Scan(&lockedID); err != nil {
+		t.Fatal(err)
+	}
+
+	e.fails(t, receiver.ReceiverToken, http.StatusServiceUnavailable, "service_unavailable")
+	if len(e.mint.Requests()) != 0 {
+		t.Fatal("registration lock timeout reached the provider")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	e.requestOK(t, http.MethodPost, credentialsPath, "", receiver.ReceiverToken, http.StatusOK)
+	if len(e.mint.Requests()) != 1 {
+		t.Fatal("retry with the same Receiver credential did not issue a key")
+	}
+}
+
 func TestModelCredentialsWithholdKeyAfterReceiverRevocation(t *testing.T) {
 	e := start(t)
 	e.configure(t, "llm-workspace", "qwen3.7-flash")

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
@@ -118,7 +119,7 @@ func (c *Client) TemporaryKey(ctx context.Context, workspaceID string) (model.Cr
 		return model.Credential{}, fmt.Errorf("%w: provider answer is not a temporary key",
 			model.ErrProvider)
 	}
-	if answer.Token == "" || answer.Token == c.parentKey {
+	if answer.Token == "" || strings.Contains(answer.Token, c.parentKey) {
 		return model.Credential{}, fmt.Errorf("%w: provider answer has no usable temporary key",
 			model.ErrProvider)
 	}

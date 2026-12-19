@@ -333,8 +333,11 @@ func admitReceiver(ctx context.Context, tx *sql.Tx, token string, now time.Time)
 		return ReceiverCredential{}, Session{}, ErrCredentialInvalid
 	}
 	_, state, err := lockRegistration(ctx, tx, presented.ReceiverID)
-	if err != nil {
+	if errors.Is(err, ErrReceiverNotOwned) {
 		return ReceiverCredential{}, Session{}, ErrCredentialInvalid
+	}
+	if err != nil {
+		return ReceiverCredential{}, Session{}, err
 	}
 	if state != string(RegistrationActive) {
 		return ReceiverCredential{}, Session{}, ErrCredentialInvalid
