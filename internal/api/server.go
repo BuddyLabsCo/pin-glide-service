@@ -55,16 +55,16 @@ func Serve(ctx context.Context, listener net.Listener, dependencies Dependencies
 	}
 
 	identityService := identity.NewService(dependencies.Database, dependencies.IdentityProviders...)
-	modelService := model.NewService(
-		dependencies.Database,
-		dependencies.Bailian,
-		model.NewAuthenticator(identityService),
-	)
 	pairingService := pairing.NewService(
 		dependencies.Database,
 		pairing.NewProvider(identityService),
 		pairing.NewAuthenticator(identityService),
 		pairing.NewSenderMutations(identityService),
+	)
+	modelService := model.NewService(
+		dependencies.Database,
+		dependencies.Bailian,
+		model.NewAuthenticator(pairingService, identityService),
 	)
 	socket := wss.NewPairingSocket(pairingService, service.hub, dependencies.Logger)
 	pairingService.SetNotifier(socket)

@@ -124,7 +124,7 @@ SELECT (SELECT count(*) FROM pin_glide.identity_accounts),
 		path, method string
 	}{
 		{"/v1/self/account", http.MethodGet},
-		{"/v1/model/credentials", http.MethodPost},
+		{"/v2/model/credentials", http.MethodPost},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), test.method, service.BaseURL+test.path, nil)
 		if err != nil {

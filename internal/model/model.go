@@ -10,20 +10,19 @@ import (
 
 const (
 	// ProviderBailian is the only model provider the adopted profile permits.
-	// Inference itself stays on the Sender, which calls that provider directly.
+	// Inference itself stays with Receiver Core, which calls that provider directly.
 	ProviderBailian = "bailian"
 	// RegionBeijing is the adopted provider region. The service neither invents
 	// a workspace nor switches the region implicitly.
 	RegionBeijing = "cn-beijing"
 	// TemporaryKeyLifetime is the lifetime the service requests for every
 	// temporary provider credential. The provider accepts one to 1800 seconds,
-	// and this lifetime belongs to the credential, not to a Sender's session.
+	// and the provider supplies the actual expiry.
 	TemporaryKeyLifetime = 600 * time.Second
 )
 
 // Configuration is one enabled, non-secret model configuration snapshot: the
-// provider workspace the Sender calls and the model it asks for. Credentials,
-// prompts and inference settings are not part of it.
+// provider workspace and model that Receiver Core uses.
 type Configuration struct {
 	WorkspaceID string
 	Model       string

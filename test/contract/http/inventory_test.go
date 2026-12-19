@@ -20,7 +20,7 @@ var httpInventory = []string{
 	"POST /v2/auth/refresh",
 	"POST /v2/devices/{id}/revoke",
 	"POST /v2/messages",
-	"POST /v1/model/credentials",
+	"POST /v2/model/credentials",
 	"POST /v2/pairing-sessions",
 	"POST /v2/pairing-sessions/{id}/authorize",
 	"POST /v2/pairing-sessions/{id}/complete",

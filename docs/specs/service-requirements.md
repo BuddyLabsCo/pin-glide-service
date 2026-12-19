@@ -61,7 +61,7 @@ All service credentials are independent, unpredictable opaque tokens. Store only
 | User Session token M | One Sender; own Pairing/device management and account reads | 3 hours |
 | Uploader token U | Same Sender; uploads and own result lookup | 3 hours |
 | Refresh token F | Renew that Sender's M and U bundle | Sliding 7 days |
-| Receiver token R | One Receiver; its delivery subscription/receipts and authenticated pairing-session creation | Until revocation |
+| Receiver token R | One Receiver. Current R authorizes delivery subscription, Receipts, and Pairing Session creation. Model issuance also requires an authorized Pairing | Until revocation |
 | Pairing token B | One receiver-side Pairing Session; restricted handshake, completion and authorized credential redemption | 5 minutes |
 
 ### Sender renewal
@@ -195,41 +195,11 @@ Expose online/offline and stateChangedAt to the owning Sender. Reconnected Recei
 
 ## 8. Bailian configuration
 
-The selected default is Beijing qwen3.7-flash, OpenAI-compatible Chat Completions, thinking disabled and strict JSON Schema output. The [official model page](https://help.aliyun.com/zh/model-studio/qwen3-7-flash), [thinking guide](https://help.aliyun.com/zh/model-studio/deep-thinking) and [structured-output guide](https://help.aliyun.com/zh/model-studio/qwen-structured-output) document support for this combination.
+The Service stores the Bailian workspace, model ID, and enabled flag in PostgreSQL. The default model is `qwen3.7-flash` in Beijing. The parent API key stays in protected server configuration with provider permissions limited to the selected model.
 
-The service returns the configured Workspace-specific Beijing base URL, https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1, with the model and inference settings. Android posts text-only messages to /chat/completions. Use enable_thinking=false explicitly; the provider enables thinking by default. Do not rely on a prompt instruction to disable it. The [regional endpoint guide](https://help.aliyun.com/zh/model-studio/regions/) recommends this host; do not invent a Workspace ID or switch region implicitly.
+Receiver Core requests a temporary credential using current R and at least one active, authorized Pairing. The Service requests a 600-second key from Bailian and rechecks Receiver and Pairing authorization after Bailian responds. The response pairs the provider's actual expiry with the configuration snapshot used for issuance. Previously issued keys can remain valid until provider expiry.
 
-Extraction settings, excluding the Android-owned SMS prompt:
-
-~~~json
-{
-  "model": "qwen3.7-flash",
-  "enable_thinking": false,
-  "response_format": {
-    "type": "json_schema",
-    "json_schema": {
-      "name": "otp_extraction",
-      "strict": true,
-      "schema": {
-        "type": "object",
-        "properties": {
-          "otp": {"type": ["string", "null"]}
-        },
-        "required": ["otp"],
-        "additionalProperties": false
-      }
-    }
-  }
-}
-~~~
-
-An absent OTP is represented by null. Android still validates output fields, rejects empty/invalid OTPs, and checks original-SMS membership before encryption/upload. Schema-conforming output alone does not establish that an OTP is correct. Keep inference text-only: the provider documents automatic downgrade to JSON Object for image/video/audio input, which would remove Schema constraints. Do not silently fall back to JSON Object in this profile.
-
-Persist non-secret enabled model configuration in PostgreSQL. Parent API key stays in protected server configuration, restricted to the selected model.
-
-The v1 temporary-key route refuses Sender credentials without contacting Bailian. [Paired Receiver authorization](https://github.com/BuddyLabsCo/pin-glide-service/issues/131) owns key issuance with current R and an authorized Pairing. Issuance requests a 600-second key and returns the provider's actual expiry with the matching configuration snapshot. Existing keys can remain valid until provider expiry.
-
-No Account allowlist, invitation or project usage/billing quota. Provider-enforced constraints still apply; cost and resource-abuse exposure remain with the operator.
+Receiver Core calls the provider directly and owns the task definition, prompts, inference settings, and output schema for permitted content. The Service returns the provider, region, model ID, and workspace-specific base URL.
 
 ## 9. Wire conventions and operation inventory
 
@@ -255,7 +225,7 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | POST /v2/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
 | DELETE /v2/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
 | POST /v2/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
-| POST /v1/model/credentials | Issuance deferred to paired Receiver authorization | Reject Sender credentials |
+| POST /v2/model/credentials | Current R with an authorized Pairing | Issue a temporary model key with its configuration snapshot |
 | POST /v2/messages | U | Per-Receiver synchronous 207 results |
 | GET /v2/messages/{messageId} | U | Own metadata only, if retained; no ciphertext/history |
 | GET /health | none | Sanitized service/database health |
@@ -271,8 +241,7 @@ Common response objects:
 - ReceiverAssociation: receiverId, pairingId, alias, presence (online/offline), stateChangedAt. alias is the current Sender's own string, initially empty if unset. Only active own associations appear in the list; pending reservations are represented by their Pairing Sessions.
 - PairingSessionView: sessionId, mode, receiverId, state, expiresAt, senderConfirmed, receiverConfirmed, senderId once claimed, and pairingId when a new/replacement Pairing has been allocated. It contains no raw credential, QR PSK, client private key or message key.
 - DeliveryView: receiverId, pairingId, status, createdAt, completedAt when terminal, and error for terminal failures. status may be processing only in a metadata query; synchronous upload 207 results remain terminal. Input index belongs to an upload response, not a Delivery's persistent identity.
-
-The [historical v1 model credential fixture](../../test/fixtures/contract/http/historical/model_credentials_v1.json) records the former success payload.
+- `ModelCredential` includes `credential {apiKey, expiresAt}` and `configuration {provider, region, baseUrl, model}`. All fields are required. The response uses `Cache-Control: no-store`.
 
 | Operation | Request | Success |
 | --- | --- | --- |
@@ -292,7 +261,7 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | POST /v2/pairing-sessions/{id}/complete | keyConfirmation: confirmed; recovery may instead report not_available; Windows recovery also reports retainedPairingIds | 200 PairingSessionView; derive the reporting side from M/B and apply mode-specific completion |
 | DELETE /v2/pairing-sessions/{id} | No body | 204 before activation; cancel unfinished work and release its reservation |
 | POST /v2/pairing-sessions/{id}/receiver-token | operationId, attempt (0 or 1) | 200 {receiverId, receiverToken}; long-lived R has no expiry field |
-| POST /v1/model/credentials | No body | Refuse key issuance |
+| POST /v2/model/credentials | No body | 200 ModelCredential |
 | POST /v2/messages | messageId and items as defined below | 207 with requestId and one terminal result per input index |
 | GET /v2/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
 | GET /health | No body | 200 {status: ok}; unavailable service/database returns sanitized 503 |
@@ -506,7 +475,7 @@ Memory ciphertext release follows Delivery/request terminal processing, never th
 
 ## 11. Acceptance and validation
 
-The test-message flow uses a simulated SMS but real Bailian extraction, local validation, per-Receiver encryption and normal routing. Verify Windows popup, copy button and shortcut by pasting the result.
+Use synthetic, non-sensitive Messages to exercise per-Receiver encryption and normal routing. Receiver Core owns validation of client-side processing.
 
 ### Performance-testing boundary
 
@@ -524,7 +493,7 @@ Repository performance tests, load/benchmark plans, latency sampling procedures 
 - Valid/invalid/offline mixed 207; concurrent duplicate uploads atomically sharing one work/result; changed legality before a new upload; revocation after validation still attempts admitted work.
 - Write timeout, missing/late ACK, HTTP disconnect, restart interruption and storage-failure uncertainty without resending.
 - Duplicate WSS 409, stale-close callback, heartbeat timeout, reconnect without backlog and accurate presence.
-- Provider expiry/failure, non-thinking JSON Schema settings, malformed/null/invalid OTP output and local original-SMS validation; no upload on failed extraction.
+- Model issuance with current R and an authorized Pairing, provider expiry and failures, loss of the last Pairing, and revocation during issuance.
 - Privacy checks across database/logs/examples; metadata pg_cron retention and no payload recovery after restart.
 
 The [local smoke evidence matrix](../../test/smoke/README.md) separates scenario pass, fail and blocked states from deterministic unit/integration evidence and explicitly excluded real-provider paths. A smoke pass does not prove client-side cryptography, key storage, QR handling, platform UI behavior, or successful real QQ/WeChat authorization. Each report applies only to its recorded release, source and contract pins.
@@ -550,7 +519,7 @@ Keep the future static homepage owned/hosted here, but its content, UI and imple
 | S03 | Opaque scopes, joint M/U/F renewal, long-lived Receiver credential |
 | S04 | Own aliases/Pairing removal, presence, Account security revocation |
 | S05 | Sender-selected legal targets and max-five Pairing authorization |
-| S06 | Bailian model/configuration, temporary credentials and direct Android inference |
+| S06 | Bailian model configuration and temporary credentials for Receiver Core |
 | S07 | v1 HTTP/WSS/crypto framing; explicit replay/AAD scope reduction |
 | S08 | Parallel 207, arrival ACK, bounded once-only routing and interruption |
 | S09 | Memory-only ciphertext and terminal/request release |

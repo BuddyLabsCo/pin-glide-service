@@ -23,7 +23,7 @@ IS 'Stable identity of the configuration row; the table holds exactly one.';
 COMMENT ON COLUMN pin_glide.model_configurations.workspace_id
 IS 'Bailian workspace; one lowercase host label, never a URL or host path.';
 COMMENT ON COLUMN pin_glide.model_configurations.model
-IS 'Model ID the Sender requests at Bailian; inference stays on the Sender.';
+IS 'Model ID Receiver Core requests directly from Bailian.';
 COMMENT ON COLUMN pin_glide.model_configurations.enabled
 IS 'Whether the service may issue temporary credentials from this row.';
 COMMENT ON COLUMN pin_glide.model_configurations.updated_at

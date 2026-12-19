@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
@@ -46,8 +47,13 @@ type Client struct {
 // the issued temporary key inherits exactly those permissions.
 func New(parentKey string) *Client {
 	return &Client{
-		parentKey:  parentKey,
-		httpClient: &http.Client{Timeout: timeout},
+		parentKey: parentKey,
+		httpClient: &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		endpoint: func(workspaceID string) string {
 			return model.Endpoint(workspaceID, temporaryKeyPath)
 		},
@@ -113,8 +119,8 @@ func (c *Client) TemporaryKey(ctx context.Context, workspaceID string) (model.Cr
 		return model.Credential{}, fmt.Errorf("%w: provider answer is not a temporary key",
 			model.ErrProvider)
 	}
-	if answer.Token == "" {
-		return model.Credential{}, fmt.Errorf("%w: provider answer has no temporary key",
+	if answer.Token == "" || strings.Contains(answer.Token, c.parentKey) {
+		return model.Credential{}, fmt.Errorf("%w: provider answer has no usable temporary key",
 			model.ErrProvider)
 	}
 	// The provider states the key's real lifetime, which the service reports
@@ -125,6 +131,10 @@ func (c *Client) TemporaryKey(ctx context.Context, workspaceID string) (model.Cr
 	if answer.ExpiresAt <= 0 || !expiresAt.After(time.Now().UTC()) {
 		return model.Credential{}, fmt.Errorf("%w: provider answer expiry is not in the future",
 			model.ErrProvider)
+	}
+
+	if expiresAt.Year() > 9999 {
+		return model.Credential{}, fmt.Errorf("%w: provider expiry is outside the supported date-time range", model.ErrProvider)
 	}
 
 	return model.Credential{APIKey: answer.Token, ExpiresAt: expiresAt}, nil
