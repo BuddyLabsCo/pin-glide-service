@@ -189,6 +189,7 @@ func TestOwnerBrowserReauthentication(t *testing.T) {
 		challenge.ExpiresAt.Before(earliest) || challenge.ExpiresAt.After(time.Now().Add(5*time.Minute)) {
 		t.Fatal("unexpected owner challenge")
 	}
+	time.Sleep(time.Until(harness.FirstOwnerAuthTime(challenge)))
 	idToken := testSenderCodeExchange(t, provider.Server.Client(), challenge, true)
 	proof := fmt.Sprintf(`{"contextId":%q,"idToken":%q}`, challenge.ContextID, idToken)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, service.BaseURL+"/v2/devices/"+bundle.SenderID+"/revoke", strings.NewReader(proof))

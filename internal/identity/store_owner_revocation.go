@@ -67,3 +67,9 @@ WHERE id = $1 AND account_id = $2 AND sender_id = $3 AND device_id = $4 AND nonc
 	}
 	return err
 }
+
+func invalidateOwnerContexts(ctx context.Context, tx *sql.Tx, accountID string) error {
+	_, err := tx.ExecContext(ctx, `
+DELETE FROM pin_glide.identity_auth_contexts WHERE account_id = $1 AND consumed_at IS NULL`, accountID)
+	return err
+}

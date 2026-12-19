@@ -41,6 +41,12 @@ func OwnerChallenge(t *testing.T, service *Service, credential, deviceID string)
 func OwnerProof(t *testing.T, service *Service, fake *fakecasdoor.Fake, credential, deviceID, subject string, overrides map[string]any) string {
 	t.Helper()
 	challenge := OwnerChallenge(t, service, credential, deviceID)
+	return OwnerProofForChallenge(t, fake, challenge, subject, overrides)
+}
+
+func OwnerProofForChallenge(t *testing.T, fake *fakecasdoor.Fake, challenge protocol.LoginChallenge, subject string, overrides map[string]any) string {
+	t.Helper()
+	time.Sleep(time.Until(FirstOwnerAuthTime(challenge)))
 	claims := map[string]any{"auth_time": time.Now().Unix()}
 	for name, value := range overrides {
 		claims[name] = value
@@ -53,4 +59,9 @@ func OwnerProof(t *testing.T, service *Service, fake *fakecasdoor.Fake, credenti
 		t.Fatal(err)
 	}
 	return string(body)
+}
+
+// FirstOwnerAuthTime is the first whole second after the challenge was issued.
+func FirstOwnerAuthTime(challenge protocol.LoginChallenge) time.Time {
+	return challenge.ExpiresAt.Add(-5 * time.Minute).Truncate(time.Second).Add(time.Second)
 }

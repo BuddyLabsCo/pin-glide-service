@@ -156,8 +156,7 @@ func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disab
 		return err
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-DELETE FROM pin_glide.identity_auth_contexts WHERE account_id = $1 AND consumed_at IS NULL`, accountID); err != nil {
+	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
 		return err
 	}
 

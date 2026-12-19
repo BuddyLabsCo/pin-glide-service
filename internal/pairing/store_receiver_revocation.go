@@ -43,9 +43,10 @@ WHERE receiver_id = $1 AND state IN ('active', 'pending')`
 func ownedDeviceIsSender(ctx context.Context, db *sql.DB, accountID, deviceID string) (bool, error) {
 	var sender bool
 	err := db.QueryRowContext(ctx, `
-SELECT EXISTS (SELECT 1 FROM pin_glide.identity_sender_registrations WHERE account_id = $1 AND id = $2)
-WHERE EXISTS (SELECT 1 FROM pin_glide.identity_sender_registrations WHERE account_id = $1 AND id = $2)
-   OR EXISTS (SELECT 1 FROM pin_glide.identity_receiver_registrations WHERE account_id = $1 AND id = $2)`,
+SELECT true FROM pin_glide.identity_sender_registrations WHERE account_id = $1 AND id = $2
+UNION ALL
+SELECT false FROM pin_glide.identity_receiver_registrations WHERE account_id = $1 AND id = $2
+ORDER BY 1 DESC LIMIT 1`,
 		accountID, deviceID).Scan(&sender)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrSenderNotOwned

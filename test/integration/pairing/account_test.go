@@ -219,6 +219,37 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	}
 }
 
+func TestOwnerRevocationAppliesConfirmedInactivity(t *testing.T) {
+	e := start(t)
+	const openID = "inactive-owner"
+	actor := e.sender(t, "actor", openID)
+	target := e.sender(t, "target", openID)
+	targetPairing, issued := e.paired(t, target, "Retained Receiver")
+	actorPairing := e.attach(t, actor, targetPairing.ReceiverID, issued.ReceiverToken)
+	connection := receiverConnected(t, e, issued.ReceiverToken)
+
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	proof := harness.OwnerProof(t, e.service, e.casdoor, actor.UserSession.Token, target.SenderID, subject, nil)
+	path := "/v2/devices/" + target.SenderID + "/revoke"
+	e.casdoor.StatusFault.Store("absent")
+	status, payload := e.post(t, path, proof, actor.UserSession.Token)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Fatalf("owner proof for inactive Account = %d, want 401 credential_invalid: %s", status, payload)
+	}
+	assertAccountRejected(t, e, actor.UserSession.Token)
+	assertAccountRejected(t, e, target.UserSession.Token)
+	requireClose(t, connection, websocket.StatusPolicyViolation)
+	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+
+	e.casdoor.StatusFault.Store("")
+	restored := restoreSenderWithPairing(t, e, subject, actor, actorPairing)
+	restoreSenderWithPairing(t, e, subject, target, targetPairing)
+	status, payload = e.post(t, path, proof, restored.UserSession.Token)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Fatalf("outstanding owner proof remained usable after reactivation: %d %s", status, payload)
+	}
+}
+
 func restoreSenderWithPairing(t *testing.T, e *environment, subject string, originally bundle, pairing sessionView) bundle {
 	t.Helper()
 	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &originally.SenderID)

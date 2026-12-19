@@ -67,10 +67,10 @@ func (s *Service) CompleteDeviceRevocation(ctx context.Context, credential, devi
 	if err != nil {
 		return err
 	}
-	// OIDC NumericDate reports authentication time in whole seconds.
-	issuedAt := binding.expiresAt.Add(-loginContextLifetime).Truncate(time.Second)
+	// A whole-second auth_time must establish that authentication followed challenge creation.
+	issuedAt := binding.expiresAt.Add(-loginContextLifetime)
 	if proof.Issuer != binding.issuer || proof.Subject != binding.subject ||
-		proof.AuthenticatedAt.Before(issuedAt) || proof.AuthenticatedAt.After(time.Now()) {
+		!proof.AuthenticatedAt.After(issuedAt) || proof.AuthenticatedAt.After(time.Now()) {
 		return ErrCredentialInvalid
 	}
 

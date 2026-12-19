@@ -47,13 +47,11 @@ type deviceRevocationFixture struct {
 
 // revokeDevice posts one owner revocation with a raw body and returns the
 // status, payload and headers.
-func (e *loginEnvironment) revokeDevice(t *testing.T, senderID, bearer, body string) (int, []byte, http.Header) {
-	t.Helper()
-
-	request, err := http.NewRequest(http.MethodPost,
+func (e *loginEnvironment) revokeDevice(ctx context.Context, senderID, bearer, body string) (int, []byte, http.Header, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		e.service.BaseURL+revocationPath+senderID+"/revoke", strings.NewReader(body))
 	if err != nil {
-		t.Fatalf("build revocation request: %v", err)
+		return 0, nil, nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if bearer != "" {
@@ -61,15 +59,12 @@ func (e *loginEnvironment) revokeDevice(t *testing.T, senderID, bearer, body str
 	}
 	response, err := e.service.Client.Do(request)
 	if err != nil {
-		t.Fatalf("POST %s%s/revoke: %v", revocationPath, senderID, err)
+		return 0, nil, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 
 	payload, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatalf("read revocation response: %v", err)
-	}
-	return response.StatusCode, payload, response.Header
+	return response.StatusCode, payload, response.Header, err
 }
 
 // revokeOK requires one accepted owner revocation: an empty 204 that returns
@@ -77,7 +72,10 @@ func (e *loginEnvironment) revokeDevice(t *testing.T, senderID, bearer, body str
 func revokeOK(t *testing.T, environment *loginEnvironment, senderID, bearer, body string) {
 	t.Helper()
 
-	status, payload, header := environment.revokeDevice(t, senderID, bearer, body)
+	status, payload, header, err := environment.revokeDevice(t.Context(), senderID, bearer, body)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if status != http.StatusNoContent {
 		t.Fatalf("revocation status = %d, want %d: %s", status, http.StatusNoContent, payload)
 	}
@@ -94,17 +92,22 @@ func revokeOK(t *testing.T, environment *loginEnvironment, senderID, bearer, bod
 func revokeFails(t *testing.T, environment *loginEnvironment, senderID, bearer, body string, wantStatus int, wantCode string) {
 	t.Helper()
 
+	status, payload, _, err := environment.revokeDevice(t.Context(), senderID, bearer, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRevocationFailure(t, status, payload, wantStatus, wantCode)
+}
+
+func assertRevocationFailure(t *testing.T, status int, payload []byte, wantStatus int, wantCode string) {
+	t.Helper()
 	if accepted := readDeviceRevocationFixture(t).Errors[strconv.Itoa(wantStatus)]; !slices.Contains(accepted, wantCode) {
 		t.Fatalf("the accepted contract defines no %s for status %d", wantCode, wantStatus)
 	}
-	status, payload, _ := environment.revokeDevice(t, senderID, bearer, body)
 	if status != wantStatus {
 		t.Fatalf("revocation status = %d, want %d: %s", status, wantStatus, payload)
 	}
-	decoded := problem{}
-	if err := json.Unmarshal(payload, &decoded); err != nil {
-		t.Fatalf("decode problem: %v: %s", err, payload)
-	}
+	decoded := decodeProblem(t, payload)
 	if decoded.Code != wantCode {
 		t.Fatalf("revocation code = %q, want %q: %s", decoded.Code, wantCode, payload)
 	}

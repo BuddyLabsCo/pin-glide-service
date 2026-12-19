@@ -3,7 +3,7 @@
 package identity_test
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -27,17 +27,24 @@ func TestOwnerProofBindsSenderAndTargetAndIsSingleUse(t *testing.T) {
 	revokeFails(t, e, other.SenderID, actor.UserSession.Token, body, http.StatusUnauthorized, "credential_invalid")
 	revokeFails(t, e, target.SenderID, other.UserSession.Token, body, http.StatusUnauthorized, "credential_invalid")
 
-	requests := make(chan int, 2)
+	requests := make(chan revocationResult, 2)
 	for range 2 {
-		go func() {
-			status, _, _ := e.revokeDevice(t, target.SenderID, actor.UserSession.Token, body)
-			requests <- status
-		}()
+		go e.sendRevocation(t.Context(), target.SenderID, actor.UserSession.Token, body, requests)
 	}
-	first, second := <-requests, <-requests
-	if !((first == http.StatusNoContent && second == http.StatusUnauthorized) ||
-		(first == http.StatusUnauthorized && second == http.StatusNoContent)) {
-		t.Fatalf("concurrent revocations returned %d and %d, want one 204 and one 401", first, second)
+	successes := 0
+	for range 2 {
+		result := <-requests
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if result.status == http.StatusNoContent {
+			successes++
+		} else {
+			assertRevocationFailure(t, result.status, result.payload, http.StatusUnauthorized, "credential_invalid")
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("successful concurrent revocations = %d, want 1", successes)
 	}
 	authorizes(t, e, actor.UserSession.Token, identity.ScopeUserSession)
 	authorizes(t, e, other.UserSession.Token, identity.ScopeUserSession)
@@ -76,7 +83,14 @@ func TestOwnerRevocationRequiresFreshSignedAuthentication(t *testing.T) {
 	revokeFails(t, e, target.SenderID, actor.UserSession.Token, body, http.StatusUnauthorized, "credential_invalid")
 	authorizes(t, e, target.UserSession.Token, identity.ScopeUserSession)
 
-	proof := harness.OwnerProof(t, e.service, e.casdoor, actor.UserSession.Token, target.SenderID, subject, nil)
+	challenge := harness.OwnerChallenge(t, e.service, actor.UserSession.Token, target.SenderID)
+	sameSecond := harness.OwnerProofForChallenge(t, e.casdoor, challenge, subject,
+		map[string]any{"auth_time": challenge.ExpiresAt.Add(-5 * time.Minute).Unix()})
+	revokeFails(t, e, target.SenderID, actor.UserSession.Token, sameSecond, http.StatusUnauthorized, "credential_invalid")
+
+	proof := harness.OwnerProofForChallenge(t, e.casdoor, challenge, subject, nil)
+	revokeFails(t, e, target.SenderID, "", proof, http.StatusUnauthorized, "credential_missing")
+	revokeFails(t, e, target.SenderID, actor.UserSession.Token, `{}`, http.StatusUnprocessableEntity, "validation_failed")
 	revokeFails(t, e, target.SenderID, actor.Uploader.Token, proof, http.StatusUnauthorized, "credential_invalid")
 	e.casdoor.StatusFault.Store("wrong-organization")
 	revokeFails(t, e, target.SenderID, actor.UserSession.Token, proof, http.StatusServiceUnavailable, "service_unavailable")
@@ -93,47 +107,69 @@ func TestOwnerRevocationRechecksManagementAfterLookup(t *testing.T) {
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &target)
 	proof := e.ownerProof(t, actor.UserSession.Token, target.SenderID, owner.OpenID)
 
-	observed, release := e.casdoor.PauseNextStatusLookup()
-	defer release()
-	result := make(chan int, 1)
-	go func() {
-		status, _, _ := e.revokeDevice(t, target.SenderID, actor.UserSession.Token, proof)
-		result <- status
-	}()
-	select {
-	case <-observed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("owner revocation did not reach the Casdoor status lookup")
-	}
-	logoutOK(t, e, actor.UserSession.Token, "")
-	release()
-	if status := <-result; status != http.StatusUnauthorized {
-		t.Fatalf("revocation with concurrently revoked M returned %d, want 401", status)
-	}
+	e.rejectRevocationDuringStatusLookup(t, target.SenderID, actor.UserSession.Token, proof, func() {
+		logoutOK(t, e, actor.UserSession.Token, "")
+	})
 	authorizes(t, e, target.UserSession.Token, identity.ScopeUserSession)
 }
 
-func TestOwnerRevocationAppliesConfirmedInactivity(t *testing.T) {
+func TestOwnerRevocationRechecksExpiryAfterLookup(t *testing.T) {
 	e := startLogin(t)
 	owner := identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: "owner"}
 	var actor, target bundle
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &actor)
 	harness.SignIn(t, e.service, e.casdoor, owner, nil, &target)
-	e.seedPairing(t, "receiver-owner", "pairing-owner", target.SenderID)
-	proof := e.ownerProof(t, actor.UserSession.Token, target.SenderID, owner.OpenID)
+	subject := harness.FixtureSubject(string(owner.Provider), owner.AppID, owner.OpenID)
 
-	e.casdoor.StatusFault.Store("absent")
-	revokeFails(t, e, target.SenderID, actor.UserSession.Token, proof, http.StatusUnauthorized, "credential_invalid")
-	for _, token := range []string{actor.UserSession.Token, target.UserSession.Token} {
-		if _, err := identity.NewService(e.pool).Authenticate(t.Context(), token, identity.ScopeUserSession); !errors.Is(err, identity.ErrCredentialInvalid) {
-			t.Fatalf("credential survived account inactivity: %v", err)
-		}
+	t.Run("owner context expires", func(t *testing.T) {
+		challenge := harness.OwnerChallenge(t, e.service, actor.UserSession.Token, target.SenderID)
+		body := harness.OwnerProofForChallenge(t, e.casdoor, challenge, subject, nil)
+		e.rejectRevocationDuringStatusLookup(t, target.SenderID, actor.UserSession.Token, body, func() {
+			e.exec(t, `UPDATE pin_glide.identity_auth_contexts SET expires_at = now() WHERE id = $1`, challenge.ContextID)
+		})
+		authorizes(t, e, target.UserSession.Token, identity.ScopeUserSession)
+	})
+
+	t.Run("signed proof expires", func(t *testing.T) {
+		challenge := harness.OwnerChallenge(t, e.service, actor.UserSession.Token, target.SenderID)
+		expiry := harness.FirstOwnerAuthTime(challenge).Add(2 * time.Second)
+		body := harness.OwnerProofForChallenge(t, e.casdoor, challenge, subject, map[string]any{"exp": expiry.Unix()})
+		e.rejectRevocationDuringStatusLookup(t, target.SenderID, actor.UserSession.Token, body, func() {
+			time.Sleep(time.Until(expiry))
+		})
+		authorizes(t, e, target.UserSession.Token, identity.ScopeUserSession)
+	})
+}
+
+type revocationResult struct {
+	status  int
+	payload []byte
+	err     error
+}
+
+func (e *loginEnvironment) sendRevocation(ctx context.Context, targetID, credential, proof string, results chan<- revocationResult) {
+	status, payload, _, err := e.revokeDevice(ctx, targetID, credential, proof)
+	results <- revocationResult{status, payload, err}
+}
+
+func (e *loginEnvironment) rejectRevocationDuringStatusLookup(t *testing.T, targetID, credential, proof string, change func()) {
+	t.Helper()
+	observed, release := e.casdoor.PauseNextStatusLookup()
+	defer release()
+	results := make(chan revocationResult, 1)
+	go e.sendRevocation(t.Context(), targetID, credential, proof, results)
+	select {
+	case <-observed:
+	case result := <-results:
+		t.Fatalf("revocation ended before the Casdoor status lookup: status %d, error %v", result.status, result.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("owner revocation did not reach the Casdoor status lookup")
 	}
-	e.casdoor.StatusFault.Store("")
-	harness.SignIn(t, e.service, e.casdoor, owner, &actor.SenderID, &actor)
-	harness.SignIn(t, e.service, e.casdoor, owner, &target.SenderID, &target)
-	revokeFails(t, e, target.SenderID, actor.UserSession.Token, proof, http.StatusUnauthorized, "credential_invalid")
-	if state := e.associationState(t, "pairing-owner"); state != "pending" {
-		t.Fatalf("account inactivity changed Pairing state to %s", state)
+	change()
+	release()
+	result := <-results
+	if result.err != nil {
+		t.Fatal(result.err)
 	}
+	assertRevocationFailure(t, result.status, result.payload, http.StatusUnauthorized, "credential_invalid")
 }

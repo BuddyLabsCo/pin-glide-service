@@ -3,7 +3,7 @@
 // Owner security revocation of a Receiver is exercised the way an Account
 // owner experiences it: HTTP requests and real WSS delivery connections against
 // the composed service, a disposable real PostgreSQL holding the shipped
-// schema, and the faked WeChat boundary.
+// schema, and a signed Casdoor fixture.
 package pairing_test
 
 import (
@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-
+	"slices"
 	"testing"
 	"time"
 
@@ -22,8 +22,7 @@ import (
 )
 
 // revokeDevice posts one owner security revocation with the Sender management
-// credential that authorizes it and one fresh WeChat proof for the Account that
-// owns the named device.
+// credential and a fresh Casdoor proof for its Account.
 func (e *environment) revokeDevice(t *testing.T, deviceID, credential, openID string) (int, []byte) {
 	t.Helper()
 
@@ -46,9 +45,6 @@ func (e *environment) revokeDeviceOK(t *testing.T, deviceID, credential, openID 
 	}
 }
 
-// acceptedRevocationErrors reads the accepted owner revocation contract, so a
-// refusal this test expects is the one that contract defines for the operation
-// rather than a second copy of it.
 // An Account owner revokes one Receiver for every Sender that shares it: the
 // registration, its credential, its grants and all of its Pairings go with one
 // commit, its committed connection reads device_revoked and then closes with
@@ -89,8 +85,26 @@ func TestOwnerRevocationClosesOneReceiverForEverySender(t *testing.T) {
 	receiverPresence(t, environment.service, revoked.ReceiverID, true, time.Second)
 
 	foreign := environment.sender(t, "foreign", "openid-revoke-foreign")
-	if status, payload := environment.revokeDevice(t, revoked.ReceiverID, foreign.UserSession.Token, "openid-revoke-foreign"); status != http.StatusNotFound {
-		t.Fatalf("foreign Receiver revocation = %d, want 404: %s", status, payload)
+	for _, target := range []string{revoked.ReceiverID, "unknown-receiver"} {
+		status, payload := environment.revokeDevice(t, target, foreign.UserSession.Token, "openid-revoke-foreign")
+		if status != http.StatusNotFound || decodeProblem(t, payload).Code != "resource_not_found" {
+			t.Fatalf("Receiver revocation for %q = %d, want 404 resource_not_found: %s", target, status, payload)
+		}
+	}
+	receiverRejected(t, environment, issued.ReceiverToken, http.StatusConflict, "receiver_already_connected")
+	for _, expected := range []struct {
+		actor     bundle
+		pairingID string
+	}{
+		{first, revoked.PairingID},
+		{second, shared.PairingID},
+	} {
+		status, pairings, payload := environment.listOwnReceivers(t, expected.actor.UserSession.Token)
+		if status != http.StatusOK || !slices.ContainsFunc(pairings, func(pairing associationView) bool {
+			return pairing.PairingID == expected.pairingID && pairing.ReceiverID == revoked.ReceiverID && pairing.Presence == "online"
+		}) {
+			t.Fatalf("refused revocation affected Receiver Pairing %s: %d %s", expected.pairingID, status, payload)
+		}
 	}
 
 	// The second installation's management credential together with fresh proof
