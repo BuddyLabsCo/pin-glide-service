@@ -102,10 +102,18 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	active, issued := e.paired(t, owner, "Retained Receiver")
 	secondPairing := e.attach(t, second, active.ReceiverID, issued.ReceiverToken)
 	connection := receiverConnected(t, e, issued.ReceiverToken)
-	pending, grant := e.readySession(t, owner)
-	pendingSocket := e.dial(t, pending.SessionID, grant)
-	var initial protocol.PairingState
-	readFrame(t, pendingSocket, &initial)
+	type pendingPairing struct {
+		id, grant string
+		socket    *websocket.Conn
+	}
+	var pending []pendingPairing
+	for _, sender := range []bundle{owner, second} {
+		session, grant := e.readySession(t, sender)
+		socket := e.dial(t, session.SessionID, grant)
+		var initial protocol.PairingState
+		readFrame(t, socket, &initial)
+		pending = append(pending, pendingPairing{session.SessionID, grant, socket})
+	}
 	subject := harness.FixtureSubject("wechat", "wx-app", openID)
 	challenge, err := harness.LoginChallenge(t.Context(), e.service)
 	if err != nil {
@@ -130,13 +138,13 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	if _, _, err := connection.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("inactive Account's Receiver did not get a policy close: %v", err)
 	}
-	var canceled protocol.PairingState
-	readFrame(t, pendingSocket, &canceled)
-	if canceled.Session.State != "canceled" {
-		t.Fatalf("Pairing Socket read state %q, want canceled", canceled.Session.State)
-	}
-	if _, _, err := pendingSocket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatalf("canceled Pairing Socket did not get a policy close: %v", err)
+	for _, session := range pending {
+		var canceled protocol.PairingState
+		readFrame(t, session.socket, &canceled)
+		if canceled.Session.SessionID != session.id || canceled.Session.State != "canceled" {
+			t.Fatalf("Pairing socket got session %q in state %q, want %q canceled", canceled.Session.SessionID, canceled.Session.State, session.id)
+		}
+		requireClose(t, session.socket, websocket.StatusPolicyViolation)
 	}
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 	assertAccountRejected(t, e, owner.UserSession.Token)
@@ -145,8 +153,10 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	if status, _ := e.post(t, "/v2/pairing-sessions", recoveryRequest, ""); status != http.StatusNotFound {
 		t.Fatalf("creating recovery for the inactive Account returned %d, want 404", status)
 	}
-	if status, _, _ := e.redeem(t, pending.SessionID, grant, "disabled-grant", 0); status != http.StatusGone {
-		t.Fatalf("inactive Account's outstanding issuance grant returned %d", status)
+	for _, session := range pending {
+		if status, _, _ := e.redeem(t, session.id, session.grant, "disabled-grant", 0); status != http.StatusGone {
+			t.Fatalf("inactive Account's outstanding issuance grant returned %d", status)
+		}
 	}
 
 	if owner.Refresh.Token == "" {

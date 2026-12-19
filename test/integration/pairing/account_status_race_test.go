@@ -200,10 +200,3 @@ func assertSenderBundleRevoked(t *testing.T, e *environment, issued bundle) {
 		t.Fatalf("upload with revoked U returned %d", status)
 	}
 }
-
-func requireResponse(t *testing.T, operation string, result blockedResponse, status int, code string) {
-	t.Helper()
-	if result.err != nil || result.status != status || result.code() != code {
-		t.Fatalf("%s returned %d %q, err %v, want %d %q", operation, result.status, result.code(), result.err, status, code)
-	}
-}

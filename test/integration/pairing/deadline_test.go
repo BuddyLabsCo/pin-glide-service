@@ -39,10 +39,7 @@ func TestClaimRejectsCancellationOrExpiryWhileWaiting(t *testing.T) {
 			if err := tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			result := <-claimed
-			if result.status != http.StatusGone || decodeProblem(t, result.body).Code != test.code {
-				t.Fatalf("delayed claim = %d %s, want 410 %s", result.status, result.body, test.code)
-			}
+			requireResponse(t, "delayed claim", <-claimed, http.StatusGone, test.code)
 			if held := e.heldReceivers(t, sender.SenderID); held != 0 {
 				t.Errorf("delayed claim left %d reservations, want none", held)
 			}
@@ -59,10 +56,7 @@ func TestClaimRollsBackWhenRegistrationWriteOutlastsSession(t *testing.T) {
 	claimed := e.postWhileLocked(t, tx, "/v2/pairing-sessions/"+session.SessionID+"/authorize", `{}`, sender.UserSession.Token)
 	commitAfterDeadline(t, tx, expiresAt)
 
-	result := <-claimed
-	if result.status != http.StatusGone || result.code() != "pairing_session_expired" {
-		t.Fatalf("delayed claim = %d %q, want 410 pairing_session_expired", result.status, result.code())
-	}
+	requireResponse(t, "delayed claim", <-claimed, http.StatusGone, "pairing_session_expired")
 	if state := e.sessionState(t, session.SessionID); state != "awaiting_authorization" {
 		t.Errorf("delayed claim left session %q, want awaiting_authorization", state)
 	}
@@ -87,10 +81,7 @@ func TestFinalReportRejectsExpiryWhileWaitingForSenderCapacity(t *testing.T) {
 	reported := e.postWhileLocked(t, tx, "/v2/pairing-sessions/"+held.SessionID+"/complete",
 		`{"keyConfirmation":"confirmed"}`, restricted)
 	commitAfterDeadline(t, tx, expiresAt)
-	result := <-reported
-	if result.status != http.StatusUnauthorized || decodeProblem(t, result.body).Code != "credential_expired" {
-		t.Fatalf("delayed final report = %d %s, want 401 credential_expired", result.status, result.body)
-	}
+	requireResponse(t, "delayed final report", <-reported, http.StatusUnauthorized, "credential_expired")
 	if count := e.count(t, `SELECT count(*) FROM pin_glide.pairing_sessions
 		WHERE id = $1 AND receiver_confirmed_at IS NOT NULL`, held.SessionID); count != 0 {
 		t.Fatal("the late Receiver report was recorded")
@@ -125,10 +116,7 @@ func TestExpiredReplacementKeepsTheWorkingPairing(t *testing.T) {
 		`{"keyConfirmation":"confirmed"}`, restricted)
 	commitAfterDeadline(t, tx, expiresAt)
 
-	result := <-reported
-	if result.status != http.StatusUnauthorized || result.code() != "credential_expired" {
-		t.Fatalf("delayed replacement = %d %q, want 401 credential_expired", result.status, result.code())
-	}
+	requireResponse(t, "delayed replacement", <-reported, http.StatusUnauthorized, "credential_expired")
 	status, active, _ := e.listOwnReceivers(t, sender.UserSession.Token)
 	if status != http.StatusOK || len(active) != 1 || active[0].PairingID != original.PairingID {
 		t.Fatalf("Receiver list = %d %+v, want the original Pairing %s", status, active, original.PairingID)
@@ -150,10 +138,7 @@ func TestRedemptionRejectsExpiryWhileWaitingForSession(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	result := <-redeemed
-	if result.status != http.StatusUnauthorized || result.code() != "credential_expired" {
-		t.Fatalf("delayed redemption = %d %q, want 401 credential_expired", result.status, result.code())
-	}
+	requireResponse(t, "delayed redemption", <-redeemed, http.StatusUnauthorized, "credential_expired")
 	if credentials, _ := e.currentCredential(t, session.ReceiverID); credentials != 0 {
 		t.Fatalf("delayed redemption issued %d Receiver credentials, want none", credentials)
 	}
@@ -174,10 +159,7 @@ func TestExpiredRedemptionRetransmissionKeepsTheOriginalCredential(t *testing.T)
 		`{"operationId":"redemption","attempt":1}`, restricted)
 	commitAfterDeadline(t, tx, expiresAt)
 
-	result := <-redeemed
-	if result.status != http.StatusUnauthorized || result.code() != "credential_expired" {
-		t.Fatalf("delayed retransmission = %d %q, want 401 credential_expired", result.status, result.code())
-	}
+	requireResponse(t, "delayed retransmission", <-redeemed, http.StatusUnauthorized, "credential_expired")
 	if count, generation := e.currentCredential(t, session.ReceiverID); count != 1 || generation != 1 {
 		t.Errorf("delayed retransmission left %d current credentials at generation %d, want generation 1 only", count, generation)
 	}
@@ -211,6 +193,13 @@ type blockedResponse struct {
 	status int
 	body   []byte
 	err    error
+}
+
+func requireResponse(t *testing.T, operation string, result blockedResponse, status int, code string) {
+	t.Helper()
+	if result.err != nil || result.status != status || result.code() != code {
+		t.Fatalf("%s returned %d %q, err %v, want %d %q", operation, result.status, result.code(), result.err, status, code)
+	}
 }
 
 func (r blockedResponse) code() string {
