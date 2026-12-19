@@ -75,7 +75,8 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 		return session, nil
 	}
 
-	var replaced []string
+	var superseded []Session
+	stale := false
 	err = s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// Account status changes and Sender cleanup cancel grants under
 		// this Account lock. Recheck authority after waiting for them.
@@ -100,19 +101,33 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 			if err != nil {
 				return err
 			}
+			now = time.Now().UTC()
 			if newer {
-				return ErrSessionClosed
+				if err := consume(tx); err != nil {
+					return credentialOutcome(err)
+				}
+				if err := closeSession(ctx, tx, recovery, StateSuperseded, now); err != nil {
+					return err
+				}
+				recovery.State = StateSuperseded
+				superseded = append(superseded, recovery)
+				stale = true
+				return nil
 			}
 			// Close earlier recovery sessions before locking the Sender, which
 			// their completion reports can lock while holding a session row.
-			replaced, err = closeReplacedGrants(ctx, tx, recovery, time.Now().UTC())
+			replaced, err := closeReplacedGrants(ctx, tx, recovery, now)
 			if err != nil {
 				return err
 			}
 			if err := consume(tx); err != nil {
 				return credentialOutcome(err)
 			}
-			return claimSession(ctx, tx, recovery.ID, request.SenderID)
+			if err := claimSession(ctx, tx, recovery.ID, request.SenderID); err != nil {
+				return err
+			}
+			superseded, err = sessionsByIDs(ctx, tx, replaced)
+			return err
 		}
 		if session.Mode == ModeAddSender {
 			// Recovery locks the Receiver before claiming a session or locking the Sender.
@@ -149,11 +164,17 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 	if err != nil {
 		return Session{}, err
 	}
+	// The committed closures must reach WSS even if the HTTP request ends.
+	for _, closed := range superseded {
+		s.sessionChanged(closed, now)
+	}
+	if stale {
+		return Session{}, ErrSessionClosed
+	}
 	authorized, err := sessionByID(ctx, s.pool, request.SessionID)
 	if err != nil {
 		return Session{}, storageError(err)
 	}
-	s.sessionsChanged(context.WithoutCancel(ctx), replaced, now)
 	s.sessionChanged(authorized, now)
 	return authorized, nil
 }

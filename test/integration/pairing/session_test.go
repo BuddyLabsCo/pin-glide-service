@@ -9,6 +9,7 @@ package pairing_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -47,6 +48,11 @@ func start(t *testing.T) *environment {
 
 func startWithLogger(t *testing.T, logger *slog.Logger) *environment {
 	t.Helper()
+	return startWithConnector(t, logger, nil)
+}
+
+func startWithConnector(t *testing.T, logger *slog.Logger, wrap func(driver.Connector) driver.Connector) *environment {
+	t.Helper()
 
 	postgres := harness.StartPostgres(t)
 	postgres.ApplySchema(t, "pin_glide")
@@ -62,7 +68,7 @@ func startWithLogger(t *testing.T, logger *slog.Logger) *environment {
 	casdoor.Configure(t, &deps)
 	return &environment{
 		casdoor:     casdoor,
-		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
+		service:     harness.StartServiceWithDatabaseConnector(t, postgres.DSN, deps, wrap),
 		databaseURL: postgres.DSN,
 
 		pool:     pool,

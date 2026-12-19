@@ -168,14 +168,14 @@ func TestRecoveryApprovalSupersedesOlderGrantBeforeRedemption(t *testing.T) {
 	newer, newerToken := e.createRecovery(t, association.ReceiverID)
 	e.claimRecovery(t, newer, subject, owner)
 
-	if status, _, payload := e.redeem(t, older.SessionID, olderToken, "older-recovery", 0); status != http.StatusGone {
-		t.Fatalf("older redemption following owner approval = %d, want 410 (%d response bytes)", status, len(payload))
-	}
 	readFrame(t, pairingSocket, &snapshot)
 	if snapshot.Session.State != "superseded" {
 		t.Fatalf("older session notification = %q, want superseded", snapshot.Session.State)
 	}
 	requireClose(t, pairingSocket, websocket.StatusPolicyViolation)
+	if status, _, payload := e.redeem(t, older.SessionID, olderToken, "older-recovery", 0); status != http.StatusGone {
+		t.Fatalf("older redemption following owner approval = %d, want 410 (%d response bytes)", status, len(payload))
+	}
 	if status, items, payload := e.listOwnReceivers(t, owner.UserSession.Token); status != http.StatusOK ||
 		len(items) != 1 || items[0].Presence != "online" {
 		t.Fatalf("Receiver presence after older redemption = %d: %s", status, payload)
@@ -213,9 +213,9 @@ func TestRecoveryOfTheSameInstantKeepsTheIssuanceThatCommitted(t *testing.T) {
 	// The service stamps each session when it creates it, so the equal instant
 	// this test needs is forced below, with the losing session held back until
 	// after the other one redeems.
-	issuing, issuingToken, delayed := first, firstToken, second
+	issuing, issuingToken, delayed, delayedToken := first, firstToken, second, secondToken
 	if delayed.SessionID < issuing.SessionID {
-		issuing, issuingToken, delayed = second, secondToken, first
+		issuing, issuingToken, delayed, delayedToken = second, secondToken, first, firstToken
 	}
 	environment.exec(t, `UPDATE pin_glide.pairing_sessions
 SET created_at = (SELECT created_at FROM pin_glide.pairing_sessions WHERE id = $1)
@@ -236,11 +236,31 @@ WHERE id = $2`, issuing.SessionID, delayed.SessionID)
 		t.Fatalf("redemption of the same-instant grant = %d, want 200: %s", status, payload)
 	}
 
+	delayedSocket := environment.dial(t, delayed.SessionID, delayedToken)
+	var snapshot protocol.PairingState
+	readFrame(t, delayedSocket, &snapshot)
 	challenge := harness.RecoveryChallenge(t, environment.service, owner.UserSession.Token, delayed.ReceiverID, delayed.SessionID)
 	proof := recoveryProof(t, environment, challenge, "openid-instant", nil)
 	if status, _, payload := environment.claim(t, delayed.SessionID, proof, owner.UserSession.Token); status != http.StatusGone ||
 		decodeProblem(t, payload).Code != "pairing_session_closed" {
 		t.Fatalf("delayed same-instant approval = %d, want pairing_session_closed", status)
+	}
+
+	if state := environment.sessionState(t, delayed.SessionID); state != "superseded" {
+		t.Fatalf("delayed same-instant session = %q, want superseded", state)
+	}
+	readFrame(t, delayedSocket, &snapshot)
+	if snapshot.Session.State != "superseded" {
+		t.Fatalf("delayed session notification = %q, want superseded", snapshot.Session.State)
+	}
+	requireClose(t, delayedSocket, websocket.StatusPolicyViolation)
+	assertSubscriptionRejected(t, environment, delayed.SessionID, rejectedSubscription{
+		name: "superseded Receiver", credential: delayedToken, wantStatus: http.StatusGone, wantCode: "pairing_session_closed",
+	})
+	if status, payload := environment.post(t, "/v2/auth/owner/init",
+		`{"operation":"recover_receiver","deviceId":"`+delayed.ReceiverID+`","pairingSessionId":"`+delayed.SessionID+`"}`,
+		owner.UserSession.Token); status != http.StatusGone || decodeProblem(t, payload).Code != "pairing_session_closed" {
+		t.Fatalf("new challenge for superseded session = %d, want pairing_session_closed", status)
 	}
 
 	// The credential the first issuance handed out still authorizes the shared
