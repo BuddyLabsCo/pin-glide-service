@@ -56,6 +56,19 @@ For a live development browser test, point a separate Compose installation at an
 
 Monitor Casdoor reachability and signing keys through the login-init response and the API's `casdoor login integration failed` diagnostic. Login initialization and completion return a sanitized 503 when an integration check is inconclusive. The API's health and Compose readiness depend on the Pin Glide database. An installation can leave the Casdoor settings empty until it enables Sender browser sign-in.
 
+## Receive Casdoor Account lifecycle notifications
+
+Configure the Casdoor Webhook to send JSON to the Service’s public HTTPS origin at `POST /v2/webhooks/casdoor`. Set `X-Casdoor-Webhook-Secret` to the value in `CASDOOR_WEBHOOK_SECRET_FILE`. In the isolated development deployment, use the destination and settings from the operator handoff. [Casdoor development handoff](https://github.com/BuddyLabsCo/pin-glide-service/issues/124#issuecomment-7861827474)
+
+Enable `Single organization only` for the configured Organization. Subscribe to `forbid-user`, `unforbid-user`, `update-user` and `delete-user`. Set the Object fields to `id`, `owner`, `isForbidden` and `isDeleted`. Keep extended user data disabled. Casdoor can send records without a user UUID, so inspect failures before assuming the Service observed a change. [Casdoor Webhook configuration](https://casdoor.ai/docs/webhooks/overview/)
+
+- **200** means the Service reconciled current Account status or recognized a completed delivery. The Service retains the completed record digest for seven days.
+- **503** means the Service could not complete processing. Leave automatic retries enabled in Casdoor. An inconclusive status lookup leaves Account access intact.
+- **422** means the record could not be processed, for example because it lacked a stable user UUID or audit record identifier. For an unidentifiable event, the Service logs its request ID for investigation and leaves Account access intact.
+- **401** means the secret or Organization did not match. Verify the header, configured secret file and Organization filter.
+
+Open **Webhook Events** in Casdoor to inspect the last response and deliveries marked **Failed** after retries are exhausted. Use the response request ID to find the corresponding API log. Casdoor tracks attempts and terminal failures. The Service stores completed record digests and timestamps.
+
 ## Initial deployment
 
 ```sh

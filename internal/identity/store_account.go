@@ -76,3 +76,10 @@ WHERE sender_id IN (SELECT id FROM pin_glide.identity_sender_registrations WHERE
   AND revoked_at IS NULL`, accountID, now)
 	return err
 }
+
+func markAccountActive(ctx context.Context, tx *sql.Tx, issuer, subject string) error {
+	_, err := tx.ExecContext(ctx, `
+UPDATE pin_glide.identity_accounts SET disabled_at = NULL
+WHERE issuer = $1 AND subject = $2 AND disabled_at IS NOT NULL`, issuer, subject)
+	return err
+}

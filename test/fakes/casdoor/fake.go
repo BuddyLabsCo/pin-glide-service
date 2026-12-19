@@ -251,6 +251,11 @@ func (f *Fake) Configure(t *testing.T, deps *api.Dependencies) {
 	}
 	deps.LoginDiscovery = discovery
 	deps.LoginVerifier = casdoor.NewLoginVerifier(discovery, secretPath)
+	hookPath := filepath.Join(t.TempDir(), "webhook-secret")
+	if err := os.WriteFile(hookPath, []byte(HookSecret+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deps.CasdoorWebhook = casdoor.NewWebhookSource(discovery, hookPath)
 }
 
 func (f *Fake) IDToken(t *testing.T, subject, nonce string, override map[string]any) string {

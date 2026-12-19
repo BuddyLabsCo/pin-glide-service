@@ -91,6 +91,7 @@ func run(exportOpenAPI, exportAsyncAPI bool) error {
 		},
 		LoginDiscovery: discovery,
 		LoginVerifier:  casdoor.NewLoginVerifier(discovery, casdoor.ClientSecretPath),
+		CasdoorWebhook: casdoor.NewWebhookSource(discovery, casdoor.WebhookSecretPath),
 		Bailian:        bailian.New(configuration.BailianAPIKey),
 		Diagnostics:    diagnostics,
 	})

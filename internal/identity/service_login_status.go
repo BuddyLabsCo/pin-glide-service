@@ -124,12 +124,15 @@ func (s *Service) CompleteLogin(ctx context.Context, request LoginRequest, verif
 }
 
 func (s *Service) lockAccountStatus(subject string) func() {
-	lock := &s.loginStatusLocks[maphash.String(statusLockSeed, subject)%uint64(len(s.loginStatusLocks))]
+	lock := &s.accountStatusLocks[maphash.String(statusLockSeed, subject)%uint64(len(s.accountStatusLocks))]
 	lock.Lock()
 	return lock.Unlock
 }
 
 func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifier, proof VerifiedLogin, disable DisableAccount) error {
+	if err := s.resolveWebhookNotification(ctx, proof.Issuer, proof.Subject); err != nil {
+		return err
+	}
 	active, err := verifier.LookupActive(ctx, proof.Subject)
 	if err != nil || active {
 		return err
@@ -149,29 +152,36 @@ func (s *Service) disableAccount(ctx context.Context, issuer, subject string, di
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := time.Now().UTC()
-	accountID, err := markAccountDisabled(ctx, tx, issuer, subject, now)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	notify, err := disableAccountTx(ctx, tx, issuer, subject, time.Now().UTC(), disable)
 	if err != nil {
-		return err
-	}
-
-	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
-		return err
-	}
-
-	notify, err := disable(ctx, tx, accountID, now)
-	if err != nil {
-		return err
-	}
-	if err := revokeAccountSenderCredentials(ctx, tx, accountID, now); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	notify()
+	if notify != nil {
+		notify()
+	}
 	return nil
+}
+
+func disableAccountTx(ctx context.Context, tx *sql.Tx, issuer, subject string, now time.Time, disable DisableAccount) (func(), error) {
+	accountID, err := markAccountDisabled(ctx, tx, issuer, subject, now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
+		return nil, err
+	}
+	notify, err := disable(ctx, tx, accountID, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := revokeAccountSenderCredentials(ctx, tx, accountID, now); err != nil {
+		return nil, err
+	}
+	return notify, nil
 }

@@ -22,6 +22,7 @@ No offline ciphertext backlog, historical SMS API, server-side inference, additi
 - Sender starts sign-in with `POST /v2/auth/login/init`, then uses the system browser and S256 PKCE. It sends the signed ID token, context ID and device name to `POST /v2/auth/login/complete`.
 - Service checks the signature, issuer, audience, token times, UUID subject and login nonce. It confirms active status by UUID in the configured Organization using the Application's server-side client secret.
 - Confirmed disablement, soft deletion and conclusive absence apply the same Account status rule. The Service revokes every device credential, cancels unfinished Pairing work, and ends affected WebSocket connections with code 1008. Device Registrations and established Pairings remain available. An inconclusive lookup returns 503 and leaves local authority intact.
+- Casdoor lifecycle Webhooks authenticate with a shared secret and must match the configured Organization. The Service acknowledges completed and duplicate deliveries, checks current status by stable UUID, and flags unidentifiable events. A late notification uses current status. Inconclusive lookups return 503 for Casdoor to retry. Operators inspect terminal failures in Casdoor.
 - A verified login can restore a Sender when Casdoor confirms the same UUID is active again. Old credentials stay revoked, and individually closed Device Registrations stay closed.
 - `GET /v2/self/account` accepts Sender M or an active current-generation Receiver R. The credential determines the Account. Service looks up its verified UUID in the configured Casdoor Organization using HTTP Basic over HTTPS. It uses the login Application's client ID and server-only secret. Service applies the Account status rule and rechecks the credential before returning profile fields. It keeps no profile cache. Successful reads leave Receiver Presence and issuance grants intact.
 - Service assigns a distinct registration ID to each app installation. Omit `senderId` to register a new Sender. With a saved ID, Service restores only an owned active registration.
@@ -211,6 +212,7 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | --- | --- | --- |
 | POST /v2/auth/login/init | None | Start a five-minute login challenge |
 | POST /v2/auth/login/complete | Signed Casdoor ID token and login context | Issue M/U/F for a new or restored Sender |
+| POST /v2/webhooks/casdoor | Independent shared secret in `X-Casdoor-Webhook-Secret` | Reconcile current Account status for the configured Organization |
 | POST /v2/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
 | POST /v2/auth/logout | One Sender M, U or F. Account switching requires M | Revoke the Sender's family. Account switching also removes its Pairings and cancels unfinished Pairing work. |
 | GET /v2/self/senders | M | List the Account's unrevoked Sender registrations |
@@ -247,6 +249,7 @@ Common response objects:
 | --- | --- | --- |
 | POST /v2/auth/login/init | No body | 200 LoginChallenge |
 | POST /v2/auth/login/complete | contextId, idToken, required deviceName, optional senderId | 200 CredentialBundle |
+| POST /v2/webhooks/casdoor | Casdoor JSON audit record with opaque `name`, `organization` and lifecycle `action`. A new record needs `object` with the user UUID in `id`. If supplied, `owner` must match the Organization. The `object` field is a JSON-encoded string. | Empty 200 after reconciliation and any required connection closures, or when a completed record is recognized |
 | POST /v2/auth/refresh | refreshToken, operationId, attempt (0 or 1) | 200 CredentialBundle plus the accepted operationId and attempt |
 | POST /v2/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
 | GET /v2/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |

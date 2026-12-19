@@ -13,6 +13,7 @@ func UseSchema(schema string) {
 	DeliveryDeliveries = DeliveryDeliveries.FromSchema(schema)
 	IdentityAccounts = IdentityAccounts.FromSchema(schema)
 	IdentityAuthContexts = IdentityAuthContexts.FromSchema(schema)
+	IdentityCasdoorWebhookReceipts = IdentityCasdoorWebhookReceipts.FromSchema(schema)
 	IdentityCredentials = IdentityCredentials.FromSchema(schema)
 	IdentityReceiverCredentials = IdentityReceiverCredentials.FromSchema(schema)
 	IdentityReceiverRegistrations = IdentityReceiverRegistrations.FromSchema(schema)

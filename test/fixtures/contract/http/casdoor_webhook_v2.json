@@ -1,0 +1,7 @@
+{
+  "name": "2fd2853c-6e34-4267-bfb0-9639811499e2",
+  "organization": "buddylabs",
+  "action": "forbid-user",
+  "createdTime": "2026-12-18T10:00:00Z",
+  "object": "{\"id\":\"4e355fe0-9686-4302-8ade-8f12643ee753\",\"owner\":\"buddylabs\",\"isForbidden\":true,\"isDeleted\":false}"
+}

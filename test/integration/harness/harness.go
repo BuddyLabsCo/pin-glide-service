@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -31,6 +32,8 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 const (
@@ -252,14 +255,32 @@ func StartProvidersLogging(t *testing.T, databaseURL string, providers []identit
 // StartServiceWithDependencies runs the real API with the supplied external integrations.
 func StartServiceWithDependencies(t *testing.T, databaseURL string, dependencies api.Dependencies) *Service {
 	t.Helper()
-	requireDisposableDatabase(t, databaseURL)
+	return StartServiceWithDatabaseConnector(t, databaseURL, dependencies, nil)
+}
+
+// StartServiceWithDatabaseConnector lets tests inject driver faults into the
+// connection the harness constructs from its disposable database URL.
+func StartServiceWithDatabaseConnector(t *testing.T, databaseURL string, dependencies api.Dependencies, wrap func(driver.Connector) driver.Connector) *Service {
+	t.Helper()
+	config, err := pgx.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal("invalid disposable PostgreSQL configuration")
+	}
+	requireLoopbackDatabaseHost(t, config.Host)
+	for _, fallback := range config.Fallbacks {
+		requireLoopbackDatabaseHost(t, fallback.Host)
+	}
+	connector := stdlib.GetConnector(*config)
+	if wrap != nil {
+		connector = wrap(connector)
+	}
+	pool := sql.OpenDB(connector)
+	if err := pool.PingContext(t.Context()); err != nil {
+		_ = pool.Close()
+		t.Fatalf("open disposable PostgreSQL: %v", err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	pool, err := db.Open(ctx, databaseURL)
-	if err != nil {
-		cancel()
-		t.Fatalf("open database: %v", err)
-	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		cancel()
@@ -351,20 +372,11 @@ func (s *Service) waitReady(t *testing.T) {
 	}
 }
 
-// requireDisposableDatabase refuses any database that is not on the loopback
-// interface, so tests cannot point at shared or production storage.
-func requireDisposableDatabase(t *testing.T, databaseURL string) {
+func requireLoopbackDatabaseHost(t *testing.T, host string) {
 	t.Helper()
-
-	parsed, err := url.Parse(databaseURL)
-	if err != nil {
-		t.Fatalf("parse database URL: %v", err)
+	if host != "localhost" && !net.ParseIP(host).IsLoopback() {
+		t.Fatalf("database host %q is not a disposable loopback target", host)
 	}
-	switch parsed.Hostname() {
-	case "127.0.0.1", "::1", "localhost":
-		return
-	}
-	t.Fatalf("database host %q is not a disposable loopback target", parsed.Hostname())
 }
 
 func waitForPostgres(t *testing.T, databaseURL string) {

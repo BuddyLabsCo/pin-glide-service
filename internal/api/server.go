@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api/wss"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/delivery"
@@ -34,6 +35,7 @@ type Dependencies struct {
 	IdentityProviders []identity.Provider
 	LoginDiscovery    identity.LoginDiscovery
 	LoginVerifier     identity.LoginVerifier
+	CasdoorWebhook    *casdoor.WebhookSource
 	// Bailian mints temporary provider credentials; the HTTP adapter satisfies
 	// it and tests substitute a fake at this external boundary.
 	Bailian model.Provider
@@ -101,6 +103,7 @@ func Serve(ctx context.Context, listener net.Listener, dependencies Dependencies
 		Identity:       identityService,
 		LoginDiscovery: dependencies.LoginDiscovery,
 		LoginVerifier:  dependencies.LoginVerifier,
+		CasdoorWebhook: dependencies.CasdoorWebhook,
 		Model:          modelService,
 		Pairing:        pairingService,
 		Delivery:       deliveryService,
