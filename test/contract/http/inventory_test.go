@@ -9,7 +9,7 @@ import (
 
 var httpInventory = []string{
 	"GET /health",
-	"GET /v1/messages/{messageId}",
+	"GET /v2/messages/{messageId}",
 	"GET /v1/self/account",
 	"GET /v2/self/receivers",
 	"GET /v2/self/senders",
@@ -19,7 +19,7 @@ var httpInventory = []string{
 	"POST /v2/auth/logout",
 	"POST /v2/auth/refresh",
 	"POST /v1/devices/{id}/revoke",
-	"POST /v1/messages",
+	"POST /v2/messages",
 	"POST /v1/model/credentials",
 	"POST /v2/pairing-sessions",
 	"POST /v2/pairing-sessions/{id}/authorize",

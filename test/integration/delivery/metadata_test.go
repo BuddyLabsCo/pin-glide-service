@@ -14,7 +14,7 @@ import (
 func (e *environment) message(t *testing.T, credential, messageID string) (int, map[string]deliveryView, []byte) {
 	t.Helper()
 
-	status, payload := e.request(t, http.MethodGet, "/v1/messages/"+messageID, "", credential)
+	status, payload := e.request(t, http.MethodGet, "/v2/messages/"+messageID, "", credential)
 	if status != http.StatusOK {
 		return status, nil, payload
 	}
@@ -49,7 +49,7 @@ func TestMessageMetadataReportsRetainedOutcomes(t *testing.T) {
 	sender := environment.sender(t, "code-metadata", "openid-metadata")
 	live, livePairing, liveToken := environment.paired(t, sender, "Live")
 	offline, offlinePairing, _ := environment.paired(t, sender, "Offline")
-	socket := receiverConnected(t, environment, liveToken)
+	socket := receiverConnected(t, environment, live, liveToken)
 
 	const messageID = "message-metadata"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID,
@@ -131,7 +131,7 @@ VALUES ($1, $2, $3, $4, $5, 'processing', now())`,
 	// The process that registered that work is gone, so the identity keeps its
 	// registered processing state with no owner left to confirm it.
 	environment.restart(t)
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	status, response, payload := environment.upload(t, sender.Uploader.Token,
 		uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -200,7 +200,7 @@ func TestMessageMetadataReportsLiveProcessingWhileTheDeliveryRuns(t *testing.T) 
 	environment := start(t)
 	sender := environment.sender(t, "code-processing", "openid-processing")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Processing")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-processing"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -244,8 +244,8 @@ func TestMessageMetadataOutlivesPairingRemovalAndReceiverRevocation(t *testing.T
 	sender := environment.sender(t, "code-outlives", "openid-outlives")
 	removed, removedPairing, removedToken := environment.paired(t, sender, "Removed")
 	revoked, revokedPairing, revokedToken := environment.paired(t, sender, "Revoked")
-	removedSocket := receiverConnected(t, environment, removedToken)
-	revokedSocket := receiverConnected(t, environment, revokedToken)
+	removedSocket := receiverConnected(t, environment, removed, removedToken)
+	revokedSocket := receiverConnected(t, environment, revoked, revokedToken)
 
 	const messageID = "message-outlives"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID,
@@ -304,7 +304,7 @@ func TestMessageMetadataOfPurgedRowsIsAbsent(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-purged", "openid-purged")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Purged")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-purged"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -348,7 +348,7 @@ func TestMessageMetadataLeavesTheRetentionClockAlone(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-retention", "openid-retention")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Retained")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-retention"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -392,7 +392,7 @@ func TestMessageMetadataReportsTheOutcomesOnlyItCanShow(t *testing.T) {
 	sender := environment.sender(t, "code-outcomes", "openid-outcomes")
 	failed, failedPairing, _ := environment.paired(t, sender, "Failed")
 	late, latePairing, lateToken := environment.paired(t, sender, "Late")
-	socket := receiverConnected(t, environment, lateToken)
+	socket := receiverConnected(t, environment, late, lateToken)
 
 	const messageID = "message-outcomes"
 	// One entry's write fails, which leaves arrival unconfirmed rather than

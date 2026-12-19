@@ -100,9 +100,9 @@ func TestServeAnswersRoutingFallbacksWithProblems(t *testing.T) {
 	})
 
 	t.Run("v1 responses are not cacheable", func(t *testing.T) {
-		response, err := service.do(t, http.MethodGet, "/v1/messages/example", "")
+		response, err := service.do(t, http.MethodGet, "/v2/messages/example", "")
 		if err != nil {
-			t.Fatalf("GET /v1/messages/example: %v", err)
+			t.Fatalf("GET /v2/messages/example: %v", err)
 		}
 		defer func() { _ = response.Body.Close() }()
 

@@ -46,14 +46,14 @@ func TestDeliveryArrivesLiveAndItsReceiptConfirmsIt(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-live", "openid-live")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Live")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-live"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
 	frame := readDelivery(t, socket)
 
 	if frame.Version != protocol.WSSVersion || frame.Type != "delivery" {
-		t.Errorf("frame = %+v, want a v1 delivery message", frame)
+		t.Errorf("frame = %+v, want a v2 delivery message", frame)
 	}
 	if frame.SenderID != sender.SenderID || frame.ReceiverID != receiverID || frame.PairingID != pairingID {
 		t.Errorf("frame correlation = %+v, want %s, %s and %s", frame, sender.SenderID, receiverID, pairingID)
@@ -93,9 +93,9 @@ func TestOnlyCorrelatedReceiptsConfirmADelivery(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-receipt", "openid-receipt")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Addressed")
-	_, _, otherToken := environment.paired(t, sender, "Other")
-	socket := receiverConnected(t, environment, receiverToken)
-	other := receiverConnected(t, environment, otherToken)
+	otherID, _, otherToken := environment.paired(t, sender, "Other")
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
+	other := receiverConnected(t, environment, otherID, otherToken)
 
 	const messageID = "message-receipt"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -138,7 +138,7 @@ func TestConcurrentDuplicateUploadsShareOneSend(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-concurrent", "openid-concurrent")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Shared")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-concurrent"
 	first := environment.sendUpload(sender.Uploader.Token,
@@ -177,7 +177,7 @@ func TestRetainedTerminalResultIsReusedWithoutSendingAgain(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-retained", "openid-retained")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Retained")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-retained"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -229,7 +229,7 @@ func TestRetainedDuplicateStillDeduplicatesPastItsRetentionWindow(t *testing.T) 
 	environment := start(t)
 	sender := environment.sender(t, "code-window", "openid-window")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Windowed")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-window"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -309,7 +309,7 @@ func TestRejectedFrameEndsTheConnectionWithItsOwnStatus(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-framing", "openid-framing")
 	receiverID, _, receiverToken := environment.paired(t, sender, "Framing")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	writeFrame(t, socket, `{"version":2,"type":"delivery"}`)
 

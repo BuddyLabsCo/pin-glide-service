@@ -20,7 +20,7 @@ type deliveryDeliveriesTable struct {
 	// Columns
 	ID          postgres.ColumnString     // Opaque Delivery identity; it carries no forwarding authority.
 	SenderID    postgres.ColumnString     // Sender the authenticated upload credential belonged to.
-	MessageID   postgres.ColumnString     // Message ID the Sender generated once for the SMS operation.
+	MessageID   postgres.ColumnString     // Message ID the Sender generates once and uses for every selected Receiver.
 	ReceiverID  postgres.ColumnString     // Receiver one entry selected; every receiver is counted separately.
 	PairingID   postgres.ColumnString     // Pairing that authorized this Delivery when it was admitted.
 	Status      postgres.ColumnString     // Processing until the one terminal outcome of this Delivery is stored.

@@ -25,7 +25,7 @@ const (
 )
 
 // Request is one upload after the transport read its envelope: the Message ID
-// the Sender generated once for one SMS operation, and one entry per selected
+// the Sender generated once for one Message, and one entry per selected
 // Receiver in input order.
 type Request struct {
 	MessageID string
@@ -70,7 +70,7 @@ type Delivery struct {
 // the offline outcome; a write that failed reports an error, because arrival
 // is then not guaranteed absent.
 type Channel interface {
-	Deliver(receiverID string, frame protocol.Delivery, timeout time.Duration) (delivered bool, err error)
+	Deliver(ctx context.Context, receiverID string, frame protocol.Delivery) (delivered bool, err error)
 }
 
 // Authenticator resolves the upload authority one request presents. The

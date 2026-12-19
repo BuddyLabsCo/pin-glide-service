@@ -52,7 +52,7 @@ A temporary authorization context between a Sender and a Receiver for forming a 
 _Avoid_: User Session, Delivery
 
 **Message**:
-One verification message originating from a Sender, independent of the number of intended Receivers.
+One unit of content originating from a Sender, independent of the number of intended Receivers.
 _Avoid_: Batch, Delivery
 
 **Delivery**:

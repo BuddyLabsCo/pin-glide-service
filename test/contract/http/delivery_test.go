@@ -1,5 +1,5 @@
 // This file checks the published HTTP description of the Delivery operations
-// against the accepted v1 compatibility contract clients generate from.
+// against the accepted v2 contract clients generate from.
 package http_test
 
 import (
@@ -26,10 +26,10 @@ type metadataContract struct {
 	Errors map[string][]string `json:"errors"`
 }
 
-// deliveryFixture is the accepted v1 compatibility contract of Delivery
+// deliveryFixture is the accepted v2 contract of Delivery
 // admission: the upload envelope and its entries, the 207 result tree with the
 // shared business error, the retained metadata query of one Message and every
-// failure status a released v1 client handles.
+// failure status a v2 client handles.
 type deliveryFixture struct {
 	operationContract
 	Item          statusContract      `json:"item"`
@@ -42,9 +42,9 @@ type deliveryFixture struct {
 // The published description must keep describing exactly the accepted Delivery
 // contract: the documented upload envelope, the terminal status of every
 // indexed result, the shared business error of failed entries, every failure
-// status a released v1 client handles and the metadata query of one Message.
+// status a v2 client handles and the metadata query of one Message.
 func TestPublishedHTTPDescriptionKeepsTheDeliveryContract(t *testing.T) {
-	fixture := readFixture[deliveryFixture](t, "messages_v1.json")
+	fixture := readFixture[deliveryFixture](t, "messages_v2.json")
 	description := published(t)
 	upload := operationOf(t, description, fixture.operationContract)
 	responses := upload["responses"].(map[string]any)

@@ -316,7 +316,9 @@ func (s *Service) send(ctx context.Context, identity key, item Item, live *work)
 		return protocol.DeliveryInterrupted, nil
 	}
 
-	delivered, err := s.channel.Deliver(identity.receiverID, frame, s.writeTimeout)
+	writeCtx, cancelWrite := context.WithTimeout(ctx, s.writeTimeout)
+	delivered, err := s.channel.Deliver(writeCtx, identity.receiverID, frame)
+	cancelWrite()
 	if !delivered {
 		switch {
 		case s.isStopping():

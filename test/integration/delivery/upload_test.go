@@ -77,7 +77,7 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	otherAccount := environment.sender(t, "code-foreign", "openid-foreign")
 	foreign, foreignPairing, _ := environment.paired(t, otherAccount, "Foreign")
 
-	socket := receiverConnected(t, environment, liveToken)
+	socket := receiverConnected(t, environment, live, liveToken)
 
 	const messageID = "message-mixed"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID,
@@ -140,7 +140,7 @@ func TestUploadRejectsEveryDuplicateReceiverEntry(t *testing.T) {
 
 	duplicated, duplicatedPairing, _ := environment.paired(t, sender, "Duplicated")
 	survivor, survivorPairing, survivorToken := environment.paired(t, sender, "Survivor")
-	socket := receiverConnected(t, environment, survivorToken)
+	socket := receiverConnected(t, environment, survivor, survivorToken)
 
 	const messageID = "message-duplicate"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID,
@@ -229,7 +229,7 @@ func TestUploadDistinguishesWholeRequestFailures(t *testing.T) {
 
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			status, payload := environment.request(t, http.MethodPost, "/v1/messages", test.body, sender.Uploader.Token)
+			status, payload := environment.request(t, http.MethodPost, "/v2/messages", test.body, sender.Uploader.Token)
 			if status != test.status {
 				t.Fatalf("status = %d, want %d: %s", status, test.status, payload)
 			}

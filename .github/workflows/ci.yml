@@ -130,6 +130,9 @@ jobs:
       - name: Test Receiver Pairing and presence
         run: go test -tags=integration ./test/integration/pairing
 
+      - name: Test Message Delivery and retained results
+        run: go test -tags=integration ./test/integration/delivery
+
   build:
     name: Build and upload evidence
     runs-on: ubuntu-latest

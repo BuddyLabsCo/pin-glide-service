@@ -47,7 +47,7 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	}
 	assertAccountRejected(t, e, issued.ReceiverToken)
 	assertAccount(t, e, replacement.ReceiverToken, owner.AccountID, "Old name", "https://qq.example/old")
-	status, payload = e.post(t, "/v1/messages", `{"messageId":"receiver-cannot-upload","items":[]}`, replacement.ReceiverToken)
+	status, payload = e.post(t, "/v2/messages", `{"messageId":"receiver-cannot-upload","items":[]}`, replacement.ReceiverToken)
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("R upload = %d: %s, want 401 credential_invalid", status, payload)
 	}

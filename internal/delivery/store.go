@@ -24,7 +24,7 @@ type executor interface {
 }
 
 // key identifies one Delivery: the Sender that uploaded it, the Message ID the
-// Sender generated once for one SMS operation, and the Receiver this entry
+// Sender generated once for one Message, and the Receiver this entry
 // selected. This identity is what the service deduplicates on while its row
 // exists.
 type key struct {

@@ -19,27 +19,33 @@ type writeDecision struct {
 	err       error
 }
 
+type writeAttempt struct {
+	frame   protocol.Delivery
+	timeout time.Duration
+}
+
 // controlledChannel is the live delivery channel of a test that decides what
 // one write to a Receiver does. It reports the frame it was given and waits for
 // that decision, so a failing write or a write that never finishes is produced
 // on demand instead of raced against a real Receiver connection. It sends no
 // ciphertext of its own.
 type controlledChannel struct {
-	writes    chan protocol.Delivery
+	writes    chan writeAttempt
 	decisions chan writeDecision
 }
 
 // newControlledChannel returns a channel no test has decided anything about.
 func newControlledChannel() *controlledChannel {
 	return &controlledChannel{
-		writes:    make(chan protocol.Delivery, 4),
+		writes:    make(chan writeAttempt, 4),
 		decisions: make(chan writeDecision),
 	}
 }
 
 // Deliver reports one write attempt and waits for the test's decision about it.
-func (c *controlledChannel) Deliver(_ string, frame protocol.Delivery, _ time.Duration) (bool, error) {
-	c.writes <- frame
+func (c *controlledChannel) Deliver(ctx context.Context, _ string, frame protocol.Delivery) (bool, error) {
+	deadline, _ := ctx.Deadline()
+	c.writes <- writeAttempt{frame: frame, timeout: time.Until(deadline)}
 	decision := <-c.decisions
 	return decision.delivered, decision.err
 }
@@ -49,8 +55,8 @@ func (c *controlledChannel) nextWrite(t *testing.T) protocol.Delivery {
 	t.Helper()
 
 	select {
-	case frame := <-c.writes:
-		return frame
+	case attempt := <-c.writes:
+		return attempt.frame
 	case <-time.After(5 * time.Second):
 		t.Fatal("no delivery write reached the channel")
 		return protocol.Delivery{}
@@ -74,9 +80,41 @@ func (c *controlledChannel) expectNoWrite(t *testing.T) {
 	t.Helper()
 
 	select {
-	case frame := <-c.writes:
-		t.Fatalf("the channel received another write: %+v", frame)
+	case attempt := <-c.writes:
+		t.Fatalf("the channel received another write: %+v", attempt.frame)
 	case <-time.After(750 * time.Millisecond):
+	}
+}
+
+func TestSlowAdmissionLeavesOnlyTheRemainingUploadBudgetForWriting(t *testing.T) {
+	environment := start(t)
+	sender := environment.sender(t, "code-slow-admission", "openid-slow-admission")
+	receiverID, pairingID, _ := environment.paired(t, sender, "Slow admission")
+
+	// Simulate a database claim that consumes most of the 15-second batch budget.
+	environment.exec(t, `
+CREATE FUNCTION pin_glide.delay_delivery_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_sleep(13.5);
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER delay_delivery_claim BEFORE INSERT ON pin_glide.delivery_deliveries
+FOR EACH ROW EXECUTE FUNCTION pin_glide.delay_delivery_claim()
+`)
+
+	finished := environment.directUpload(sender.Uploader.Token, directRequest("message-slow-admission", receiverID, pairingID))
+	select {
+	case attempt := <-environment.channel.writes:
+		environment.channel.fail(errors.New("connection reset"))
+		if attempt.timeout <= 0 || attempt.timeout > 1500*time.Millisecond {
+			t.Errorf("write timeout = %v, want at most the remaining 1.5 seconds", attempt.timeout)
+		}
+		expectOutcome(t, <-finished, 0, receiverID, "send_failed", domain.ErrSendFailed)
+	case outcome := <-finished:
+		t.Fatalf("upload finished before attempting a write: %v", outcome.err)
+	case <-time.After(domain.BatchBudget + time.Second):
+		t.Fatal("upload exceeded its batch budget")
 	}
 }
 
@@ -217,10 +255,10 @@ func TestMissingStorageAtRegistrationReportsUncertaintyWithoutSending(t *testing
 	environment := start(t)
 	sender := environment.sender(t, "code-no-storage", "openid-no-storage")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Unstorable")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	environment.withoutDeliveryStorage(t)
-	status, payload := environment.request(t, http.MethodPost, "/v1/messages",
+	status, payload := environment.request(t, http.MethodPost, "/v2/messages",
 		uploadBody("message-no-storage", entryOf(receiverID, pairingID)), sender.Uploader.Token)
 	if status != http.StatusServiceUnavailable {
 		t.Fatalf("upload status = %d, want 503: %s", status, payload)
@@ -242,7 +280,7 @@ func TestMissingStorageAtFinalizationReportsUncertaintyWithoutResending(t *testi
 	environment := start(t)
 	sender := environment.sender(t, "code-lost-outcome", "openid-lost-outcome")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Unstorable")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-lost-outcome"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))

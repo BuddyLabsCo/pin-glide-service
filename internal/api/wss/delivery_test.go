@@ -60,14 +60,16 @@ func TestDeliveryUsesTheCommittedConnectionOnly(t *testing.T) {
 	sink := &receiptSink{}
 	channel.socket.SetReceiptSink(sink)
 
-	if delivered, err := channel.socket.Deliver("receiver-1", deliveryFrame, time.Second); delivered || err != nil {
+	if delivered, err := channel.socket.Deliver(t.Context(), "receiver-1", deliveryFrame); delivered || err != nil {
 		t.Fatalf("delivery without a connection = %v, %v; want not delivered and no error", delivered, err)
 	}
 
 	socket := channel.connected(t, "receiver-1:1")
 	awaitPresence(t, presence, "receiver-1", true)
 
-	delivered, err := channel.socket.Deliver("receiver-1", deliveryFrame, time.Second)
+	writeCtx, cancelWrite := context.WithTimeout(t.Context(), time.Second)
+	defer cancelWrite()
+	delivered, err := channel.socket.Deliver(writeCtx, "receiver-1", deliveryFrame)
 	if !delivered || err != nil {
 		t.Fatalf("delivery to a committed connection = %v, %v; want delivered", delivered, err)
 	}

@@ -38,7 +38,7 @@ IS 'Opaque Delivery identity; it carries no forwarding authority.';
 COMMENT ON COLUMN pin_glide.delivery_deliveries.sender_id
 IS 'Sender the authenticated upload credential belonged to.';
 COMMENT ON COLUMN pin_glide.delivery_deliveries.message_id
-IS 'Message ID the Sender generated once for the SMS operation.';
+IS 'Message ID the Sender generates once and uses for every selected Receiver.';
 COMMENT ON COLUMN pin_glide.delivery_deliveries.receiver_id
 IS 'Receiver one entry selected; every receiver is counted separately.';
 COMMENT ON COLUMN pin_glide.delivery_deliveries.pairing_id
