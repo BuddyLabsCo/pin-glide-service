@@ -271,7 +271,7 @@ func (e *environment) sendUpload(credential, body string) <-chan uploadAttempt {
 	go func() {
 		defer close(answered)
 
-		request, err := http.NewRequest(http.MethodPost, e.service.BaseURL+"/v1/messages", strings.NewReader(body))
+		request, err := http.NewRequest(http.MethodPost, e.service.BaseURL+"/v2/messages", strings.NewReader(body))
 		if err != nil {
 			answered <- uploadAttempt{err: err}
 			return
@@ -334,7 +334,7 @@ func uploadBody(messageID string, entries ...string) string {
 }
 
 // receiverConnected opens the one delivery connection of a Receiver credential.
-func receiverConnected(t *testing.T, e *environment, credential string) *websocket.Conn {
+func receiverConnected(t *testing.T, e *environment, receiverID, credential string) *websocket.Conn {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -353,6 +353,14 @@ func receiverConnected(t *testing.T, e *environment, credential string) *websock
 	}
 	socket.SetReadLimit(64 * 1024)
 	t.Cleanup(func() { _ = socket.CloseNow() })
+
+	// The client can read HTTP 101 before the service attaches the socket.
+	for !e.service.Presence.State(receiverID).Online {
+		if ctx.Err() != nil {
+			t.Fatalf("Receiver %s never came online: %v", receiverID, ctx.Err())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	return socket
 }
 

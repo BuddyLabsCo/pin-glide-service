@@ -37,13 +37,10 @@ const (
 	DeliveryInterrupted DeliveryStatus = "interrupted"
 )
 
-// UploadRequest is one Sender's upload: the Message ID it generated once for
-// one SMS operation and the independent ciphertext of every Receiver it
-// selected. The Sender identity comes from the upload credential rather than
-// the payload, and the first three item fields name the Pairings that carry
-// the forwarding authority.
+// UploadRequest contains one Sender's Message ID and a ciphertext for each
+// selected Receiver. The upload credential identifies the Sender.
 type UploadRequest struct {
-	MessageID string       `json:"messageId" minLength:"1" maxLength:"128" example:"message-example" doc:"Random Message ID the Sender generated once for this SMS operation; all of its Receiver ciphertexts carry it"`
+	MessageID string       `json:"messageId" minLength:"1" maxLength:"128" example:"message-example" doc:"Random ID the Sender generates once per Message and uses for every selected Receiver"`
 	Items     []UploadItem `json:"items" nullable:"false" doc:"One entry per selected Receiver; entries are validated and processed independently and answered in input order"`
 }
 

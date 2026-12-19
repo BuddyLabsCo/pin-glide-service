@@ -3,7 +3,9 @@
 package delivery_test
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -77,7 +79,7 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	otherAccount := environment.sender(t, "code-foreign", "openid-foreign")
 	foreign, foreignPairing, _ := environment.paired(t, otherAccount, "Foreign")
 
-	socket := receiverConnected(t, environment, liveToken)
+	socket := receiverConnected(t, environment, live, liveToken)
 
 	const messageID = "message-mixed"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID,
@@ -92,6 +94,10 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 		notAnObject,
 		entryWith("receiver-unversioned", livePairing,
 			`"cryptoVersion":2,"nonce":"`+syntheticNonce+`","ciphertext":"`+syntheticCiphertext+`"`),
+		entryOf("receiver-bad-pairing", `pairing\u0000suffix`),
+		entryOf("receiver-long-pairing", strings.Repeat("p", 129)),
+		entryOf(`receiver\u0000suffix`, livePairing),
+		entryOf(strings.Repeat("r", 129), livePairing),
 	))
 
 	// Only the entry with current authority reaches the Receiver.
@@ -105,7 +111,7 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	if status != http.StatusMultiStatus {
 		t.Fatalf("upload status = %d: %s", status, payload)
 	}
-	if len(response.Results) != 9 {
+	if len(response.Results) != 13 {
 		t.Fatalf("upload answered %d results, want one per input entry: %s", len(response.Results), payload)
 	}
 
@@ -118,6 +124,22 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	expectResult(t, response, 6, offline, "offline", "offline")
 	expectResult(t, response, 7, "", "rejected", "invalid_delivery_item")
 	expectResult(t, response, 8, "receiver-unversioned", "rejected", "unsupported_crypto_version")
+	expectResult(t, response, 9, "receiver-bad-pairing", "rejected", "invalid_delivery_item")
+	expectResult(t, response, 10, "receiver-long-pairing", "rejected", "invalid_delivery_item")
+	expectResult(t, response, 11, "", "rejected", "invalid_delivery_item")
+	expectResult(t, response, 12, "", "rejected", "invalid_delivery_item")
+
+	var wire struct {
+		Results []map[string]json.RawMessage `json:"results"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatalf("decode raw upload results: %v", err)
+	}
+	for _, index := range []int{11, 12} {
+		if _, present := wire.Results[index]["receiverId"]; present {
+			t.Errorf("result %d includes receiverId for an invalid Receiver ID", index)
+		}
+	}
 
 	if stored := environment.statusOf(t, sender.SenderID, messageID, live); stored != "received" {
 		t.Errorf("the stored live Delivery status = %q, want received", stored)
@@ -140,7 +162,7 @@ func TestUploadRejectsEveryDuplicateReceiverEntry(t *testing.T) {
 
 	duplicated, duplicatedPairing, _ := environment.paired(t, sender, "Duplicated")
 	survivor, survivorPairing, survivorToken := environment.paired(t, sender, "Survivor")
-	socket := receiverConnected(t, environment, survivorToken)
+	socket := receiverConnected(t, environment, survivor, survivorToken)
 
 	const messageID = "message-duplicate"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID,
@@ -229,7 +251,7 @@ func TestUploadDistinguishesWholeRequestFailures(t *testing.T) {
 
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			status, payload := environment.request(t, http.MethodPost, "/v1/messages", test.body, sender.Uploader.Token)
+			status, payload := environment.request(t, http.MethodPost, "/v2/messages", test.body, sender.Uploader.Token)
 			if status != test.status {
 				t.Fatalf("status = %d, want %d: %s", status, test.status, payload)
 			}

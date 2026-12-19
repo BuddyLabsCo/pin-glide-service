@@ -1,6 +1,6 @@
 {
   "operationId": "PostMessages",
-  "path": "/v1/messages",
+  "path": "/v2/messages",
   "method": "post",
   "request": {
     "schema": "UploadRequest",
@@ -42,7 +42,7 @@
   },
   "metadata": {
     "operationId": "GetMessage",
-    "path": "/v1/messages/{messageId}",
+    "path": "/v2/messages/{messageId}",
     "method": "get",
     "success": {
       "schema": "MessageDeliveries",

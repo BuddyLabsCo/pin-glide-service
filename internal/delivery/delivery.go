@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 )
@@ -25,7 +27,7 @@ const (
 )
 
 // Request is one upload after the transport read its envelope: the Message ID
-// the Sender generated once for one SMS operation, and one entry per selected
+// the Sender generated once for one Message, and one entry per selected
 // Receiver in input order.
 type Request struct {
 	MessageID string
@@ -70,7 +72,7 @@ type Delivery struct {
 // the offline outcome; a write that failed reports an error, because arrival
 // is then not guaranteed absent.
 type Channel interface {
-	Deliver(receiverID string, frame protocol.Delivery, timeout time.Duration) (delivered bool, err error)
+	Deliver(ctx context.Context, receiverID string, frame protocol.Delivery) (delivered bool, err error)
 }
 
 // Authenticator resolves the upload authority one request presents. The
@@ -149,7 +151,7 @@ func TerminalError(status protocol.DeliveryStatus) error {
 // non-Base64 value, a nonce that is not 96 bits or a ciphertext that cannot
 // hold a 128-bit tag and a payload is an invalid item.
 func (item Item) validate() error {
-	if item.ReceiverID == "" || item.PairingID == "" {
+	if !validItemID(item.ReceiverID) || !validItemID(item.PairingID) {
 		return ErrInvalidItem
 	}
 	if item.CryptoVersion == nil {
@@ -162,6 +164,10 @@ func (item Item) validate() error {
 		return ErrInvalidItem
 	}
 	return nil
+}
+
+func validItemID(id string) bool {
+	return id != "" && utf8.RuneCountInString(id) <= 128 && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
 // decodedLength reports whether value is padded Base64 of an acceptable

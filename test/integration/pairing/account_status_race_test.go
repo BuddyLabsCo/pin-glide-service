@@ -196,7 +196,7 @@ func assertSenderBundleRevoked(t *testing.T, e *environment, issued bundle) {
 	if status, payload := renewStatusRaceSender(t, e, issued.Refresh.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_revoked" {
 		t.Fatalf("refresh with revoked F returned %d", status)
 	}
-	if status, payload := e.post(t, "/v1/messages", `{"messageId":"disabled","items":[]}`, issued.Uploader.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+	if status, payload := e.post(t, "/v2/messages", `{"messageId":"disabled","items":[]}`, issued.Uploader.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("upload with revoked U returned %d", status)
 	}
 }

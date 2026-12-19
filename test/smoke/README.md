@@ -143,10 +143,10 @@ Run the guarded journey against a declared published release. The 0.1.5 and 0.1.
 node test/smoke/runner.mjs --integration-ready --release 0.1.6
 ```
 
-Run the v2 Pairing and Receiver scenarios against the current checkout using the integration harness. The harness starts the service with disposable PostgreSQL and a fake Casdoor endpoint.
+Run the v2 Pairing, Receiver, and Delivery scenarios against the service in this checkout. The integration harness uses disposable PostgreSQL and a fake Casdoor endpoint with signed test tokens.
 
 ```sh
-go test -tags=integration ./test/integration/pairing
+go test -tags=integration ./test/integration/pairing ./test/integration/delivery
 ```
 
 Evidence defaults to the ignored `test/smoke/evidence/` directory with mode

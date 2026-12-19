@@ -39,9 +39,9 @@ type messageOutput struct {
 	Body protocol.MessageDeliveries
 }
 
-// registerUpload installs POST /v1/messages.
+// registerUpload installs POST /v2/messages.
 func registerUpload(api huma.API, service *domain.Service) {
-	const path = "/v1/messages"
+	const path = "/v2/messages"
 	huma.Register(api, huma.Operation{
 		OperationID:   "PostMessages",
 		Tags:          []string{TagDelivery},
@@ -50,14 +50,15 @@ func registerUpload(api huma.API, service *domain.Service) {
 		DefaultStatus: http.StatusMultiStatus,
 		Summary:       "Upload indexed ciphertexts for live Delivery",
 		Description: "Admits one Sender's Message and forwards each entry to the Receiver it selected, answering 207 with one terminal result per input entry and its original index. " +
-			"Upload authority is required, so an absent credential reports 401 credential_missing; an unknown or wrongly scoped credential, and one an earlier logout, fresh login or family-reuse revocation invalidated, reports 401 credential_invalid; an expired one reports 401 credential_expired; and one whose Sender registration an owner permanently closed reports 409 device_registration_revoked. The Sender identity comes from that credential, never from the payload. " +
+			"The Sender's uploader credential U authorizes this operation and supplies the Sender identity. " +
+			"An absent credential reports 401 credential_missing. An unknown, wrongly scoped or invalidated credential reports 401 credential_invalid. An expired credential reports 401 credential_expired. A permanently revoked Sender registration reports 409 device_registration_revoked. " +
 			"The envelope is the whole-request contract: a body that is not JSON reports 400 invalid_request, a missing request body reports 400 invalid_request, and a JSON body without a readable messageId or without an items array reports 422 validation_failed. " +
 			"Once entries can be enumerated, each entry is validated on its own index, so a malformed entry never suppresses a valid one. Two entries naming the same Receiver are both rejected with duplicate_receiver, because the service never chooses between different ciphertexts for one Delivery. " +
-			"Each entry is validated and then authorized before its dedup lookup: another readable cryptoVersion reports unsupported_crypto_version; a missing field, unpadded or non-Base64 value, a nonce that is not 96 bits or a ciphertext that cannot hold its 128-bit tag reports invalid_delivery_item; and a Receiver that is unknown to this Sender, not its own active Pairing or revoked reports receiver_not_authorized without confirming whether it exists. " +
-			"An entry whose Receiver holds no current delivery connection reports offline, a write that failed or exceeded its bound reports send_failed, and a Receiver that did not report arrival within the bound after a successful write reports ack_timeout; arrival is not guaranteed absent in either of those two. " +
-			"The retained identity is (Sender, messageId, Receiver): the winning claim sends once while a concurrent duplicate of the same identity joins that live work or reads its retained terminal result without sending again, and later submissions validate their own authority before that lookup and never rewrite an earlier Delivery history. An identity a caller re-submits after a restart, or one whose registered work this process lost, reports interrupted rather than resending ciphertext. " +
+			"Each entry is validated and authorized before deduplication. Invalid Receiver or Pairing IDs report invalid_delivery_item. IDs must contain 1 to 128 characters and exclude NUL. Results omit invalid Receiver IDs. An unsupported cryptoVersion reports unsupported_crypto_version. Missing fields, invalid Base64 or invalid nonce or ciphertext lengths report invalid_delivery_item. Unknown, unpaired or revoked Receivers report receiver_not_authorized. " +
+			"An entry whose Receiver holds no current delivery connection reports offline. A failed or timed-out write reports send_failed. The service has up to two seconds to write and up to five seconds after a successful write to receive a Receipt. An expired Receipt window reports ack_timeout. Arrival may have occurred in either failure case. The fifteen-second upload budget includes credential lookup. " +
+			"Each Sender, Message and Receiver combination can be admitted once while its row is retained. After checking current authority, a duplicate joins live work or returns its retained terminal result, including after restart. Unfinished work without a live owner resolves to interrupted without resending ciphertext. " +
 			"A caller that disconnects or times out does not cancel the work it registered, which keeps running to its own terminal outcome inside the same batch budget, and a bounded service shutdown ends that work as interrupted instead of writing ciphertext after the process stopped accepting it. " +
-			"A Receipt means arrival only: it is reported once the receiver's minimal correlation is readable, before the Receiver validates, decrypts or displays anything. Late or duplicated Receipts never change a terminal result. " +
+			"A Receipt confirms arrival alone. The Receiver sends it as soon as it can read the Sender and Message IDs, before validation, decryption, processing or display. Late or duplicate Receipts never change a terminal result. " +
 			"The service validates the accepted encryption profile without decrypting content, keeps ciphertext only in memory for the attempt, and never stores or logs a ciphertext, a key or a plaintext. It performs no retry, no offline queue and no history replay. " +
 			"A 207 result carrying offline or rejected means this invocation did not forward that entry, and does not disprove an earlier Delivery of the same Message, while interrupted, send_failed and ack_timeout may follow an arrival. " +
 			"When a reliable terminal result cannot be obtained, the whole request reports 503 delivery_status_unavailable instead of a pending success, because delivery may already have occurred. " +
@@ -106,16 +107,16 @@ func describeUploadRequest(api huma.API, path string) {
 		document.Components.Schemas.Schema(reflect.TypeOf(protocol.UploadRequest{}), true, "")
 }
 
-// registerMessage installs GET /v1/messages/{messageId}.
+// registerMessage installs GET /v2/messages/{messageId}.
 func registerMessage(api huma.API, service *domain.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "GetMessage",
 		Tags:        []string{TagDelivery},
 		Method:      http.MethodGet,
-		Path:        "/v1/messages/{messageId}",
+		Path:        "/v2/messages/{messageId}",
 		Summary:     "Read the retained metadata of one own Message",
 		Description: "Returns the retained metadata of the authenticated Sender's own admitted Deliveries of one Message: each Receiver and Pairing, the status, when the Delivery was admitted and, once the Delivery is terminal, when it finished and, for a terminal failure, why. " +
-			"Upload authority is required, and only this Sender's own Deliveries appear: another Sender's or another Account's Message is invisible here. The query grants no forwarding authority and does not require the Pairing to stay active, so it never overrides upload validation. " +
+			"The Sender's uploader credential U authorizes reads of that Sender's own retained Deliveries. The Sender can read those results after the Pairing ends. Each upload checks forwarding authority independently. " +
 			"Processing appears only here, never in a synchronous 207 result; an upload that admitted no Delivery, including one whose entries were all rejected, is not queryable, and a Message whose rows scheduled cleanup already deleted is reported the same way. " +
 			"Registered work whose owner is gone is resolved as interrupted rather than left pending, and it is never resumed or re-sent. " +
 			"Failures report 401 for an absent or unusable upload credential, 409 device_registration_revoked for a permanently closed Sender registration, 404 resource_not_found for a Message with no retained admitted Delivery, or 503 delivery_status_unavailable when the retained metadata cannot be read reliably.",

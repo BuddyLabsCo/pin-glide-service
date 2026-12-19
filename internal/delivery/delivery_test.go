@@ -1,10 +1,33 @@
 package delivery
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"testing"
+	"time"
 )
+
+type waitingAuthenticator struct{}
+
+func (waitingAuthenticator) Authenticate(ctx context.Context, _ string) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(time.Second):
+		return "", errors.New("authentication was never canceled")
+	}
+}
+
+func TestUploadBudgetIncludesAuthentication(t *testing.T) {
+	service := NewService(nil, nil, waitingAuthenticator{})
+	service.batchBudget = 20 * time.Millisecond
+
+	_, err := service.Upload(t.Context(), "synthetic-uploader", Request{})
+	if !errors.Is(err, ErrStatusUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("upload returned %v, want status unavailable caused by the authentication deadline", err)
+	}
+}
 
 // version returns one readable cryptoVersion field.
 func version(value int) *int { return &value }
