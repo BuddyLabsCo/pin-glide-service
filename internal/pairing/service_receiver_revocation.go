@@ -14,12 +14,18 @@ import (
 //
 // Nothing this Receiver ever held survives the closure, and no other Receiver is
 // reached by it. The live transport learns the outcome only once it is durable.
-func (s *Service) receiverDeviceRevocation(ctx context.Context, receiverID, ownerAccount string, now time.Time) error {
+func (s *Service) receiverDeviceRevocation(ctx context.Context, senderID, receiverID, ownerAccount string, now time.Time, consume func(*sql.Tx) error) error {
 	canceled := []string{}
 	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
+		if err := lockSenderAccountForCleanup(ctx, tx, senderID); err != nil {
+			return err
+		}
 		var err error
 		canceled, err = revokeReceiverRegistration(ctx, tx, receiverID, ownerAccount, now)
-		return err
+		if err != nil {
+			return err
+		}
+		return credentialOutcome(consume(tx))
 	})
 	if err != nil {
 		return err
@@ -32,6 +38,6 @@ func (s *Service) receiverDeviceRevocation(ctx context.Context, receiverID, owne
 	if s.deliveryNotifier != nil {
 		s.deliveryNotifier.DeviceRevoked(receiverID)
 	}
-	s.sessionsChanged(ctx, canceled, now)
+	s.sessionsChanged(context.WithoutCancel(ctx), canceled, now)
 	return nil
 }

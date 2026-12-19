@@ -72,7 +72,7 @@ channels:
       sessions report canceled and their channels close with 1008 after cleanup
       commits.
 
-      When login confirms Account inactivity, unfinished Pairing Sessions
+      When sign-in or owner authentication confirms Account inactivity, unfinished Pairing Sessions
       report canceled and their channels close with 1008 policy_violation.
 
       A recover_receiver session replaces the credential of an existing
@@ -183,8 +183,8 @@ channels:
       connects again with the credential it saved and never shares the
       connection of the credential that stopped authorizing.
 
-      An Account owner's security revocation of this Receiver closes its
-      registration, invalidates its credential, cancels its unfinished
+      An Account owner's security revocation through POST /v2/devices/{id}/revoke
+      closes this Receiver's registration, invalidates its credential, cancels its unfinished
       issuance and recovery grants and removes every Pairing that forwards to
       it, all in one commit. Its committed connection receives device_revoked
       and then closes with 1008 policy_violation, a handshake that is still
@@ -195,7 +195,7 @@ channels:
       Receivers keep their registration, their credential, their Pairings and
       their connection, including a Receiver the same Account owns.
 
-      When login confirms Account inactivity, the service revokes all Receiver
+      When sign-in or owner authentication confirms Account inactivity, the service revokes all Receiver
       credentials for the Account and closes its delivery connections with 1008
       policy_violation. Pending upgrades lose admission. Device Registrations
       and established Pairings are preserved.

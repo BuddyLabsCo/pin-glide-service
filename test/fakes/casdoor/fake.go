@@ -184,6 +184,12 @@ func New(t *testing.T) *Fake {
 			http.Error(w, "invalid authorization request", http.StatusBadRequest)
 			return
 		}
+		if query.Has("prompt") || query.Has("max_age") {
+			if query.Get("prompt") != "login" || query.Get("max_age") != "0" {
+				http.Error(w, "owner authorization requires fresh login", http.StatusBadRequest)
+				return
+			}
+		}
 		authorization.Store(query)
 		callback := Callback + "?" + url.Values{"code": {"browser-code"}, "state": {query.Get("state")}}.Encode()
 		http.Redirect(w, r, callback, http.StatusFound)
@@ -199,7 +205,11 @@ func New(t *testing.T) *Fake {
 			http.Error(w, "invalid code exchange", http.StatusBadRequest)
 			return
 		}
-		token := fake.IDToken(t, Subject, query.Get("nonce"), nil)
+		var claims map[string]any
+		if query.Get("prompt") == "login" {
+			claims = map[string]any{"auth_time": time.Now().Unix()}
+		}
+		token := fake.IDToken(t, Subject, query.Get("nonce"), claims)
 		sendJSON(w, map[string]string{"id_token": token})
 	})
 	fake.Server = httptest.NewTLSServer(mux)

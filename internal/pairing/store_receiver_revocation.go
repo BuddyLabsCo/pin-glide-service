@@ -5,11 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/BuddyLabsCo/pin-glide-service/internal/db/jetgen/pin_glide/model"
-	"github.com/BuddyLabsCo/pin-glide-service/internal/db/jetgen/pin_glide/table"
-	"github.com/go-jet/jet/v2/postgres"
-	"github.com/go-jet/jet/v2/qrm"
 )
 
 // receiverGrantsSQL locks every grant one Receiver could still redeem: the
@@ -45,19 +40,18 @@ UPDATE pin_glide.pairing_pairings
 SET state = 'removed', removed_at = $2
 WHERE receiver_id = $1 AND state IN ('active', 'pending')`
 
-// senderRegistrationExists reports whether deviceID names a Sender
-// registration, so a device revocation acts on the role that registration has.
-func senderRegistrationExists(ctx context.Context, db qrm.Queryable, deviceID string) (bool, error) {
-	var row model.IdentitySenderRegistrations
-	err := table.IdentitySenderRegistrations.
-		SELECT(table.IdentitySenderRegistrations.ID).
-		FROM(table.IdentitySenderRegistrations).
-		WHERE(table.IdentitySenderRegistrations.ID.EQ(postgres.String(deviceID))).
-		QueryContext(ctx, db, &row)
-	if errors.Is(err, qrm.ErrNoRows) {
-		return false, nil
+func ownedDeviceIsSender(ctx context.Context, db *sql.DB, accountID, deviceID string) (bool, error) {
+	var sender bool
+	err := db.QueryRowContext(ctx, `
+SELECT true FROM pin_glide.identity_sender_registrations WHERE account_id = $1 AND id = $2
+UNION ALL
+SELECT false FROM pin_glide.identity_receiver_registrations WHERE account_id = $1 AND id = $2
+ORDER BY 1 DESC LIMIT 1`,
+		accountID, deviceID).Scan(&sender)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrSenderNotOwned
 	}
-	return err == nil, err
+	return sender, err
 }
 
 // lockReceiverGrants locks the grants of one Receiver that may still be

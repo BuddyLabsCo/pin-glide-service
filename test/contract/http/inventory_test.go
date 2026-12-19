@@ -18,7 +18,7 @@ var httpInventory = []string{
 	"DELETE /v2/pairing-sessions/{id}",
 	"POST /v2/auth/logout",
 	"POST /v2/auth/refresh",
-	"POST /v1/devices/{id}/revoke",
+	"POST /v2/devices/{id}/revoke",
 	"POST /v2/messages",
 	"POST /v2/model/credentials",
 	"POST /v2/pairing-sessions",
@@ -27,6 +27,7 @@ var httpInventory = []string{
 	"POST /v2/pairing-sessions/{id}/receiver-token",
 	"POST /v2/auth/login/complete",
 	"POST /v2/auth/login/init",
+	"POST /v2/auth/owner/init",
 }
 
 func TestPublishedHTTPDescriptionCarriesTheAdoptedInventory(t *testing.T) {

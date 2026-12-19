@@ -277,7 +277,7 @@ func TestPublishedHTTPDescriptionKeepsTheLogoutContract(t *testing.T) {
 // revocation contract: the fresh-proof request field, a success that returns no
 // payload at all and every failure status a released v1 client handles.
 func TestPublishedHTTPDescriptionKeepsTheDeviceRevocationContract(t *testing.T) {
-	fixture := readFixture[deviceRevocationFixture](t, "device_revocation_v1.json")
+	fixture := readFixture[deviceRevocationFixture](t, "device_revocation_v2.json")
 	description := published(t)
 	operation := operationOf(t, description, fixture.operationContract)
 

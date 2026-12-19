@@ -31,66 +31,26 @@ type senderCleanUp struct {
 	Sessions []string
 }
 
-// DeviceRevocation permanently closes one device registration the caller's own
-// Account owns, whichever role that registration has: the caller proves a fresh
-// identity authorization for the Account its management credential belongs to,
-// and the device ID names one Sender or Receiver registration of that Account,
-// so revocation stays an owner action. A Sender revocation invalidates every
-// credential of the named Sender, cancels its unfinished authorized Pairing work
-// and removes its own associations; a Receiver revocation invalidates its
-// credential generation, cancels the grants it could still redeem, ends its
-// delivery connection and removes every Pairing that forwards to it. Each is one
-// commit, and each leaves every other registration, credential, association and
-// connection as it was.
-func (s *Service) DeviceRevocation(ctx context.Context, managementCredential, deviceID string, proof identity.Proof, now time.Time) error {
+// DeviceRevocation applies target-specific cleanup in the same transaction
+// that rechecks the acting Sender and consumes the owner authorization.
+func (s *Service) DeviceRevocation(ctx context.Context, senderID, accountID, deviceID string, consume func(*sql.Tx) error) error {
 	if s.revocations == nil {
 		return ErrStorageUnavailable
 	}
-	// A registration an owner permanently closed authorizes nothing, so its own
-	// credential reports revocation before the closed registration is even
-	// considered; an absent or unusable one never reaches the owner proof.
-	callerID, err := s.authenticator.Authenticate(ctx, managementCredential, string(identity.ScopeUserSession))
-	if err != nil {
-		return managementOutcome(err)
-	}
-	caller, err := senderAccount(ctx, s.pool, callerID)
+	sender, err := ownedDeviceIsSender(ctx, s.pool, accountID, deviceID)
 	if err != nil {
 		return storageError(err)
 	}
-	// The provider call is an external boundary, so it stays outside the
-	// transaction that closes the registration.
-	owner, err := s.verifyOwner(ctx, proof)
-	if err != nil {
-		return err
-	}
-	if owner.AccountID != caller {
-		// A proof that verifies another Account proves nothing about this
-		// caller's own registrations.
-		return ErrFreshIdentityRequired
-	}
-	// A device ID names at most one registration, and the branch that acts on
-	// that registration decides ownership and state again under its own locks,
-	// so this read only routes the request to the right one.
-	sender, err := senderRegistrationExists(ctx, s.pool, deviceID)
-	if err != nil {
-		return storageError(err)
-	}
+	now := time.Now().UTC()
 	if sender {
-		return s.senderDeviceRevocation(ctx, deviceID, owner.AccountID, now)
+		return s.senderTransaction(ctx, deviceID, now, func(ctx context.Context, tx *sql.Tx) error {
+			if err := consume(tx); err != nil {
+				return credentialOutcome(err)
+			}
+			return s.revocations.RevokeSender(ctx, tx, deviceID, accountID, now)
+		})
 	}
-	return s.receiverDeviceRevocation(ctx, deviceID, owner.AccountID, now)
-}
-
-// senderDeviceRevocation permanently closes one Sender registration: every
-// credential of that Sender is invalidated, its unfinished authorized Pairing
-// work is canceled and its own associations are removed, all in one commit. The
-// Receiver's credential, its delivery connection and every other Sender's
-// association are untouched, and a later login presenting the closed Sender ID
-// is refused forever.
-func (s *Service) senderDeviceRevocation(ctx context.Context, senderID, ownerAccount string, now time.Time) error {
-	return s.senderTransaction(ctx, senderID, now, func(ctx context.Context, tx *sql.Tx) error {
-		return s.revocations.RevokeSender(ctx, tx, senderID, ownerAccount, now)
-	})
+	return s.receiverDeviceRevocation(ctx, senderID, deviceID, accountID, now, consume)
 }
 
 // SwitchAccount ends one Sender's service access and removes that Sender's own

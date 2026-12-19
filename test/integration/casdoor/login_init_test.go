@@ -19,6 +19,7 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
+	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
@@ -80,7 +81,7 @@ FROM pin_glide.identity_auth_contexts WHERE id = $1`, challenge.ContextID).Scan(
 		t.Fatal("login initialization reused a challenge")
 	}
 
-	testSenderCodeExchange(t, provider.Server.Client(), challenges[0])
+	testSenderCodeExchange(t, provider.Server.Client(), challenges[0], false)
 
 	const (
 		wrongDiscovery = "unexpected Casdoor discovery metadata"
@@ -140,6 +141,73 @@ FROM pin_glide.identity_auth_contexts WHERE id = $1`, challenge.ContextID).Scan(
 	}
 }
 
+func TestOwnerBrowserReauthentication(t *testing.T) {
+	postgres := harness.StartPostgres(t)
+	postgres.ApplySchema(t, "pin_glide")
+	provider := fakecasdoor.New(t)
+	var deps api.Dependencies
+	provider.Configure(t, &deps)
+	service := harness.StartServiceWithDependencies(t, postgres.DSN, deps)
+
+	login, err := harness.LoginChallenge(t.Context(), service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body := completeLogin(t, service, httpidentity.LoginCompleteRequest{
+		ContextID: login.ContextID, IDToken: provider.IDToken(t, fakecasdoor.Subject, login.Nonce, nil), DeviceName: "Browser Sender",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("login completed with status %d", status)
+	}
+	var bundle httpidentity.CredentialBundle
+	decode(t, body, &bundle)
+
+	initBody := fmt.Sprintf(`{"operation":"revoke_device","deviceId":%q}`, bundle.SenderID)
+	for _, credential := range []string{"", bundle.Uploader.Token} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, service.BaseURL+"/v2/auth/owner/init", strings.NewReader(initBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if credential != "" {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+		resp, err := service.Client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("owner init without M = %d, want 401", resp.StatusCode)
+		}
+	}
+
+	earliest := time.Now().Add(5 * time.Minute).Truncate(time.Microsecond)
+	challenge := harness.OwnerChallenge(t, service, bundle.UserSession.Token, bundle.SenderID)
+	if challenge.ContextID == login.ContextID || challenge.Nonce == login.Nonce ||
+		challenge.Issuer != login.Issuer || challenge.ClientID != login.ClientID || challenge.DiscoveryURL != login.DiscoveryURL ||
+		challenge.ExpiresAt.Before(earliest) || challenge.ExpiresAt.After(time.Now().Add(5*time.Minute)) {
+		t.Fatal("unexpected owner challenge")
+	}
+	time.Sleep(time.Until(harness.FirstOwnerAuthTime(challenge)))
+	idToken := testSenderCodeExchange(t, provider.Server.Client(), challenge, true)
+	proof := fmt.Sprintf(`{"contextId":%q,"idToken":%q}`, challenge.ContextID, idToken)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, service.BaseURL+"/v2/devices/"+bundle.SenderID+"/revoke", strings.NewReader(proof))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bundle.UserSession.Token)
+	resp, err := service.Client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("revocation after browser reauthentication = %d, want 204", resp.StatusCode)
+	}
+}
+
 func postLoginInit(t *testing.T, service *harness.Service, status int) []byte {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, service.BaseURL+initPath, nil)
@@ -166,7 +234,7 @@ func postLoginInit(t *testing.T, service *harness.Service, status int) []byte {
 	return body
 }
 
-func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protocol.LoginChallenge) string {
+func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protocol.LoginChallenge, reauthenticate bool) string {
 	t.Helper()
 	var discovery struct {
 		Issuer string
@@ -187,6 +255,10 @@ func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protoco
 		"client_id": {challenge.ClientID}, "redirect_uri": {fakecasdoor.Callback}, "response_type": {"code"},
 		"scope": {"openid"}, "nonce": {challenge.Nonce}, "state": {state},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
+	}
+	if reauthenticate {
+		query.Set("prompt", "login")
+		query.Set("max_age", "0")
 	}
 	browser := *client
 	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

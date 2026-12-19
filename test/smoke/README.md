@@ -115,7 +115,7 @@ not retain those values.
 | Delivery | Exact opaque bytes and correlation, indexed outcomes, duplicates, retained metadata, Receipts, timeout, disconnect, restart, PostgreSQL outage, and storage uncertainty | Delivery integration tests | Opaque envelopes prove transport behavior, not platform decryption or display |
 | Retention and privacy | All policies, strict cutoffs, live families, durable authority, pg_cron execution, purge, restart, and payload scans | Selected scheduled-cleanup lifecycle, privilege, clock, and retry tests | Docker log retention and backup expiry remain operator-managed |
 | Release, fixtures, and recovery | Image pins, ledger convergence, fixture cleanup, stopped-writer snapshot, and disposable restore | Release, snapshot, fixture, and installer tests | Real historical upgrades only use releases declared in `release-support.json` |
-| Real-provider identity paths | `excluded`; no live pass is claimed | Seven selected identity and Pairing integration tests with provider fakes | Covers Casdoor sign-in, challenge replay, subject isolation, family replacement, and legacy owner-proof device revocation and recovery |
+| Real-provider identity paths | `excluded`; no live pass is claimed | Eight selected identity and Pairing integration tests with provider fakes | Covers Casdoor sign-in and Sender and Receiver revocation, including signed proof checks. Receiver recovery still uses legacy provider proofs |
 
 ## Fixture bootstrap and cleanup
 

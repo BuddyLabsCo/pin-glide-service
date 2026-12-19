@@ -20,9 +20,10 @@ type LoginVerifier interface {
 }
 
 type VerifiedLogin struct {
-	Issuer    string
-	Subject   string
-	ExpiresAt time.Time
+	Issuer          string
+	Subject         string
+	ExpiresAt       time.Time
+	AuthenticatedAt time.Time
 }
 
 // DisableAccount cancels Pairing grants and revokes Receiver access in the
@@ -64,21 +65,13 @@ func (s *Service) CompleteLogin(ctx context.Context, request LoginRequest, verif
 	}
 	// Serialize status lookups and commits for the same identity without
 	// holding a database transaction open during the lookup.
-	lock := &s.loginStatusLocks[maphash.String(statusLockSeed, verified.Subject)%uint64(len(s.loginStatusLocks))]
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := s.lockAccountStatus(verified.Subject)
+	defer unlock()
 	if _, err := loginNonceDigest(ctx, s.pool, request.ContextID); err != nil {
 		return Bundle{}, err
 	}
-	active, err := verifier.LookupActive(ctx, verified.Subject)
-	if err != nil {
+	if err := s.requireActiveAccount(ctx, verifier, verified, disable); err != nil {
 		return Bundle{}, err
-	}
-	if !active {
-		if err := s.disableAccount(ctx, verified, disable); err != nil {
-			return Bundle{}, err
-		}
-		return Bundle{}, ErrCredentialInvalid
 	}
 
 	tx, err := s.pool.BeginTx(ctx, nil)
@@ -128,6 +121,23 @@ func (s *Service) CompleteLogin(ctx context.Context, request LoginRequest, verif
 	return bundle, nil
 }
 
+func (s *Service) lockAccountStatus(subject string) func() {
+	lock := &s.loginStatusLocks[maphash.String(statusLockSeed, subject)%uint64(len(s.loginStatusLocks))]
+	lock.Lock()
+	return lock.Unlock
+}
+
+func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifier, proof VerifiedLogin, disable DisableAccount) error {
+	active, err := verifier.LookupActive(ctx, proof.Subject)
+	if err != nil || active {
+		return err
+	}
+	if err := s.disableAccount(ctx, proof, disable); err != nil {
+		return err
+	}
+	return ErrCredentialInvalid
+}
+
 func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disable DisableAccount) error {
 	// A confirmed status applies even if the client stops waiting for login.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -143,6 +153,10 @@ func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disab
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+
+	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
 		return err
 	}
 

@@ -10,7 +10,7 @@ import (
 )
 
 // NewProvider adapts shared identity verification and Account lookup to the
-// fresh owner proof a recovery session or owner revocation requires.
+// legacy owner proof a recovery session requires.
 func NewProvider(accounts *identity.Service) Provider {
 	if accounts == nil {
 		return nil

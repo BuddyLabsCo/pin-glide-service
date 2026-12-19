@@ -34,6 +34,17 @@ type LoginChallenge struct {
 
 // InitLogin creates a new context after checking that the browser handoff is usable.
 func (s *Service) InitLogin(ctx context.Context, discovery LoginDiscovery) (LoginChallenge, error) {
+	challenge, err := newLoginChallenge(ctx, discovery)
+	if err != nil {
+		return LoginChallenge{}, err
+	}
+	if err := insertLoginContext(ctx, s.pool, challenge); err != nil {
+		return LoginChallenge{}, fmt.Errorf("%w: %w", ErrStorageUnavailable, err)
+	}
+	return challenge, nil
+}
+
+func newLoginChallenge(ctx context.Context, discovery LoginDiscovery) (LoginChallenge, error) {
 	if discovery == nil {
 		return LoginChallenge{}, ErrLoginIntegrationUnavailable
 	}
@@ -41,14 +52,10 @@ func (s *Service) InitLogin(ctx context.Context, discovery LoginDiscovery) (Logi
 	if err != nil {
 		return LoginChallenge{}, fmt.Errorf("%w: %w", ErrLoginIntegrationUnavailable, err)
 	}
-	challenge := LoginChallenge{
+	return LoginChallenge{
 		LoginConfiguration: configuration,
 		ContextID:          newValue(),
 		Nonce:              newValue(),
 		ExpiresAt:          time.Now().UTC().Truncate(time.Microsecond).Add(loginContextLifetime),
-	}
-	if err := insertLoginContext(ctx, s.pool, challenge); err != nil {
-		return LoginChallenge{}, fmt.Errorf("%w: %w", ErrStorageUnavailable, err)
-	}
-	return challenge, nil
+	}, nil
 }

@@ -26,7 +26,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	bailianfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/bailian"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
-	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
@@ -72,7 +71,6 @@ type environment struct {
 	casdoor  *fakecasdoor.Fake
 	service  *harness.Service
 	baseURL  string
-	provider *wechatfake.Fake
 	mint     *bailianfake.Fake
 	pool     *sql.DB
 	issuance *model.Service
@@ -94,16 +92,16 @@ func modelDatabase(t *testing.T) (*sql.DB, string) {
 func start(t *testing.T) *environment {
 	t.Helper()
 	pool, databaseURL := modelDatabase(t)
-	provider, mint := wechatfake.New(), bailianfake.New()
+	mint := bailianfake.New()
 	casdoor := fakecasdoor.New(t)
 	logs := new(bytes.Buffer)
 	deps := api.Dependencies{
-		IdentityProviders: []identity.Provider{provider}, Bailian: mint,
-		Logger: observability.NewLogger(logs, "integration"),
+		Bailian: mint,
+		Logger:  observability.NewLogger(logs, "integration"),
 	}
 	casdoor.Configure(t, &deps)
 	service := harness.StartServiceWithDependencies(t, databaseURL, deps)
-	return &environment{logs: logs, casdoor: casdoor, service: service, baseURL: service.BaseURL, provider: provider, mint: mint, pool: pool}
+	return &environment{logs: logs, casdoor: casdoor, service: service, baseURL: service.BaseURL, mint: mint, pool: pool}
 }
 
 const issuanceCredential = "synthetic-model-authorization"

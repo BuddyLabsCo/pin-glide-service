@@ -1,0 +1,44 @@
+{
+  "operationId": "PostDeviceRevoke",
+  "path": "/v2/devices/{id}/revoke",
+  "method": "post",
+  "request": {
+    "schema": "DeviceRevocationRequest",
+    "required": [
+      "contextId",
+      "idToken"
+    ],
+    "properties": [
+      "contextId",
+      "idToken"
+    ]
+  },
+  "success": {
+    "status": "204"
+  },
+  "errors": {
+    "400": [
+      "invalid_request"
+    ],
+    "401": [
+      "credential_expired",
+      "credential_invalid",
+      "credential_missing"
+    ],
+    "404": [
+      "resource_not_found"
+    ],
+    "409": [
+      "device_registration_revoked"
+    ],
+    "422": [
+      "validation_failed"
+    ],
+    "500": [
+      "internal_error"
+    ],
+    "503": [
+      "service_unavailable"
+    ]
+  }
+}

@@ -20,11 +20,11 @@ export const excludedProviderTestReferences = Object.freeze([
     observes: 'Casdoor sign-in registers and restores a Sender and replaces its credential family',
   },
   {
-    test: 'TestOwnerRevocationRequiresAnOwnedRegistrationAndFreshSameAccountProof',
+    test: 'TestOwnerRevocationRequiresFreshSignedAuthentication',
     package: './test/integration/identity',
     level: 'integration',
     covers: ['device-security-revocation'],
-    observes: 'Sender security revocation requires an owned registration and fresh same-Account provider proof',
+    observes: 'device revocation requires a fresh signed Casdoor proof and conclusive Account status',
   },
   {
     test: 'TestOwnerRevocationClosesOnlyThatSenderRegistration',
@@ -32,6 +32,13 @@ export const excludedProviderTestReferences = Object.freeze([
     level: 'integration',
     covers: ['device-security-revocation'],
     observes: 'an approved Sender security revocation closes one registration without disturbing shared Receiver access',
+  },
+  {
+    test: 'TestOwnerRevocationClosesOneReceiverForEverySender',
+    package: './test/integration/pairing',
+    level: 'integration',
+    covers: ['device-security-revocation'],
+    observes: 'Receiver revocation ends its shared connection and removes every Pairing to it',
   },
   {
     test: 'TestRecoveryRequiresTheOwningSendersFreshProof',
@@ -48,11 +55,11 @@ export const excludedProviderTestReferences = Object.freeze([
     observes: 'approved Receiver recovery replaces the credential and preserves Pairings whose keys remain available',
   },
   {
-    test: 'TestQQProofSupportsRecoveryAndPermanentDeviceRevocation',
+    test: 'TestQQProofSupportsRecovery',
     package: './test/integration/pairing',
     level: 'integration',
-    covers: ['qq-proof', 'device-security-revocation', 'receiver-recovery'],
-    observes: 'QQ owner proof drives recovery and permanent Sender and Receiver revocation',
+    covers: ['qq-proof', 'receiver-recovery'],
+    observes: 'QQ owner proof supports Receiver credential recovery',
   },
 ]);
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
 func TestModelCredentialsKeepOneSnapshotAcrossAConcurrentConfigurationChange(t *testing.T) {
@@ -128,10 +129,10 @@ func TestModelCredentialsRejectSenderAuthority(t *testing.T) {
 	// outcome: a closed registration authorizes nothing, whatever its rows
 	// still record.
 	latest := environment.sender(t, "code-authority", "openid-authority", sender.SenderID)
-	environment.provider.Accept("code-owner-revocation",
-		identity.Identity{AppID: "wx-app", OpenID: "openid-authority"})
+	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", "openid-authority")
+	body := harness.OwnerProof(t, environment.service, environment.casdoor, latest.UserSession.Token, latest.SenderID, subject, nil)
 	revocation, revoked, err := environment.post(
-		"/v1/devices/"+latest.SenderID+"/revoke", `{"wechatCode":"code-owner-revocation"}`, latest.UserSession.Token)
+		"/v2/devices/"+latest.SenderID+"/revoke", body, latest.UserSession.Token)
 	if err != nil {
 		t.Fatalf("owner revocation: %v", err)
 	}

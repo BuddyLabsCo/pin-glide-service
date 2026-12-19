@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
 // Invalid names cannot consume a usable challenge or change a saved Sender.
@@ -106,7 +107,9 @@ func TestSenderInventoryAndNameRestoration(t *testing.T) {
 		t.Fatalf("restored inventory status=%d: %v", status, payload)
 	}
 	assertSenderItems(t, payload, actor.SenderID, "Renamed 界", []string{loggedOut.SenderID, target.SenderID})
-	revokeOK(t, environment, target.SenderID, restored.UserSession.Token, `{"qqCode":"owner"}`)
+	subject := harness.FixtureSubject(string(identity.ProviderQQ), "app", "owner")
+	proof := harness.OwnerProof(t, environment.service, environment.casdoor, restored.UserSession.Token, target.SenderID, subject, nil)
+	revokeOK(t, environment, target.SenderID, restored.UserSession.Token, proof)
 	environment.loginFails(t, fmt.Sprintf(`{"qqCode":"owner","senderId":%q,"deviceName":"resurrected"}`, target.SenderID), http.StatusConflict)
 	status, payload = environment.senderInventory(t, restored.UserSession.Token)
 	if status != http.StatusOK {

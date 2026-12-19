@@ -23,6 +23,9 @@ type identityAuthContextsTable struct {
 	Purpose     postgres.ColumnString     // Operation that may consume this proof context.
 	ExpiresAt   postgres.ColumnTimestampz // Deadline for using this proof context.
 	ConsumedAt  postgres.ColumnTimestampz // Time the proof was consumed, or null while it remains unused.
+	AccountID   postgres.ColumnString     // Account bound to an owner action.
+	SenderID    postgres.ColumnString     // Acting Sender bound to an owner action.
+	DeviceID    postgres.ColumnString     // Exact Device Registration targeted by revocation.
 
 	AllColumns     postgres.ColumnList
 	MutableColumns postgres.ColumnList
@@ -69,8 +72,11 @@ func newIdentityAuthContextsTableImpl(schemaName, tableName, alias string) ident
 		PurposeColumn     = postgres.StringColumn("purpose")
 		ExpiresAtColumn   = postgres.TimestampzColumn("expires_at")
 		ConsumedAtColumn  = postgres.TimestampzColumn("consumed_at")
-		allColumns        = postgres.ColumnList{IDColumn, NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn}
-		mutableColumns    = postgres.ColumnList{NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn}
+		AccountIDColumn   = postgres.StringColumn("account_id")
+		SenderIDColumn    = postgres.StringColumn("sender_id")
+		DeviceIDColumn    = postgres.StringColumn("device_id")
+		allColumns        = postgres.ColumnList{IDColumn, NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn, AccountIDColumn, SenderIDColumn, DeviceIDColumn}
+		mutableColumns    = postgres.ColumnList{NonceDigestColumn, PurposeColumn, ExpiresAtColumn, ConsumedAtColumn, AccountIDColumn, SenderIDColumn, DeviceIDColumn}
 		defaultColumns    = postgres.ColumnList{}
 	)
 
@@ -83,6 +89,9 @@ func newIdentityAuthContextsTableImpl(schemaName, tableName, alias string) ident
 		Purpose:     PurposeColumn,
 		ExpiresAt:   ExpiresAtColumn,
 		ConsumedAt:  ConsumedAtColumn,
+		AccountID:   AccountIDColumn,
+		SenderID:    SenderIDColumn,
+		DeviceID:    DeviceIDColumn,
 
 		AllColumns:     allColumns,
 		MutableColumns: mutableColumns,
