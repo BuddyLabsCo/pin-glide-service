@@ -73,16 +73,21 @@ func TestAssembleEmbedsTheSharedSchemasItReferences(t *testing.T) {
 	if !ok {
 		t.Fatalf("assembled description has no components.schemas: %s", assembled)
 	}
-	if _, embedded := schemas["ErrorItem"]; !embedded {
-		t.Errorf("shared schema ErrorItem is not embedded: %v", schemas)
+	for _, name := range []string{"Delivery", "Receipt"} {
+		if _, embedded := schemas[name]; !embedded {
+			t.Errorf("shared schema %s is not embedded: %v", name, schemas)
+		}
 	}
 
 	channels, ok := document["channels"].(map[string]any)
 	if !ok || channels["receiverEvents"] == nil {
 		t.Errorf("assembled description lost its declared channels: %s", assembled)
 	}
-	if _, kept := document["operations"].(map[string]any)["deliver"]; !kept {
-		t.Errorf("assembled description lost its declared operations: %s", assembled)
+	operations, _ := document["operations"].(map[string]any)
+	for _, name := range []string{"deliver", "receiveReceipt"} {
+		if operations[name] == nil {
+			t.Errorf("assembled description lost operation %s", name)
+		}
 	}
 }
 

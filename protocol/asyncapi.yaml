@@ -141,13 +141,13 @@ channels:
       reconnect is a new live connection and receives nothing kept for the
       previous one.
 
-      This is also the delivery channel. The service writes one delivery
+      Senders submit Messages to POST /v2/messages. The service writes one delivery
       message per admitted Delivery of one Sender's Message, carrying that
       Sender's ciphertext for this Receiver unchanged; the Sender supplies one
       independent ciphertext per Receiver it selected, so the service never
       selects a target or re-encrypts content. The Receiver answers with a
       receipt once it can read the Sender and Message correlation, before it
-      validates, decrypts or displays anything: a Receipt means arrival only.
+      validates, decrypts, processes or displays the content. A Receipt means arrival only.
       The service correlates a Receipt by the authenticated connection, the
       Sender and the Message, accepts it only for that Receiver's registered
       in-flight work, and ignores a duplicate or late Receipt without changing
@@ -318,9 +318,9 @@ components:
       title: The Receiver reports arrival of one Message
       description: |-
         The Receiver's acknowledgement that a Message arrived, sent once it can
-        read the Sender and Message correlation and before it validates,
-        decrypts or displays anything. The Receiver identity comes from the
-        authenticated connection, so a Receipt never names another Receiver's
+        read the Sender and Message correlation, before it validates, decrypts,
+        processes or displays the content. The Receiver identity comes from
+        the authenticated connection, so a Receipt never names another Receiver's
         Delivery. The service accepts it only for that Receiver's registered
         in-flight work and ignores a duplicate or late Receipt, so no Receipt
         changes a terminal result.

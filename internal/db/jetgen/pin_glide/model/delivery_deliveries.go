@@ -15,7 +15,7 @@ import (
 type DeliveryDeliveries struct {
 	ID          string         `sql:"primary_key"` // Opaque Delivery identity; it carries no forwarding authority.
 	SenderID    string         // Sender the authenticated upload credential belonged to.
-	MessageID   string         // Message ID the Sender generated once for the SMS operation.
+	MessageID   string         // Message ID the Sender generates once and uses for every selected Receiver.
 	ReceiverID  string         // Receiver one entry selected; every receiver is counted separately.
 	PairingID   string         // Pairing that authorized this Delivery when it was admitted.
 	Status      DeliveryStatus // Processing until the one terminal outcome of this Delivery is stored.

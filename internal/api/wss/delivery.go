@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 	"unicode/utf8"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
@@ -26,12 +25,11 @@ func (s *ReceiverSocket) SetReceiptSink(receipts ReceiptSink) {
 }
 
 // Deliver writes one delivery frame to the Receiver's current committed
-// connection within timeout. A Receiver that holds no committed connection
+// connection within the context's deadline. A Receiver that holds no committed connection
 // reports delivered=false and no error, which is the offline outcome; a write
 // that failed reports an error, because arrival is then not guaranteed absent.
-// The frame is the exact v1 delivery message and carries the Sender's bytes
-// unchanged.
-func (s *ReceiverSocket) Deliver(receiverID string, frame protocol.Delivery, timeout time.Duration) (bool, error) {
+// The frame carries the Sender's bytes unchanged.
+func (s *ReceiverSocket) Deliver(ctx context.Context, receiverID string, frame protocol.Delivery) (bool, error) {
 	socket := s.committedSocket(receiverID)
 	if socket == nil {
 		return false, nil
@@ -43,8 +41,9 @@ func (s *ReceiverSocket) Deliver(receiverID string, frame protocol.Delivery, tim
 		// happen for a frame the service builds itself.
 		return false, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if err := socket.Write(ctx, websocket.MessageText, encoded); err != nil {
 		return false, err
 	}

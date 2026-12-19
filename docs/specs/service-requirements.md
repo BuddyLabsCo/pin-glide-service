@@ -1,6 +1,6 @@
 # Pin Glide Service Functional Specification
 
-The original functional specification defined the shared v1 contract, including business errors, the Sender lifecycle, schemas, and framing. Sender login, Pairing, and Receiver connections now use v2. [Original resolution](https://github.com/BuddyLabsCo/pin-glide-service/issues/2#issuecomment-6080960446) · [Approved v2 contract](https://github.com/BuddyLabsCo/pin-glide-service/issues/120#issuecomment-7846611709)
+The original functional specification defined the shared v1 contract, including business errors, the Sender lifecycle, schemas, and framing. Sender login, Pairing, Receiver connections, and Message Delivery now use v2. [Original resolution](https://github.com/BuddyLabsCo/pin-glide-service/issues/2#issuecomment-6080960446) · [Approved v2 contract](https://github.com/BuddyLabsCo/pin-glide-service/issues/120#issuecomment-7846611709)
 
 Sender message-retry policy and repository performance testing are outside Service scope. Cross-client interoperability remains a release check.
 
@@ -8,7 +8,7 @@ Canonical planning context: [Wayfinder map: service requirements and shared prot
 
 ## 1. Scope and ownership
 
-Pin Glide forwards verification messages from Android Senders to Windows Receivers. Android reads/filter SMS, directly calls Bailian to extract an OTP, validates it against the original SMS, and independently encrypts the full SMS/OTP for each selected Pairing. The service authenticates and authorizes requests, supplies temporary provider credentials/configuration, relays pairing traffic, and routes live ciphertext. Windows acknowledges arrival, then validates/decrypts and owns popup, copy and shortcut behavior.
+Pin Glide forwards explicitly authorized, non-sensitive Messages from Senders to Receivers. The Sender encrypts content for each selected Pairing. The service authorizes requests, supplies temporary provider credentials and configuration, and routes live ciphertext. The Receiver sends a Receipt on arrival and owns subsequent validation, decryption, processing, and display. [Message and model responsibilities](https://github.com/BuddyLabsCo/pin-glide-service/issues/116#issuecomment-7459242939)
 
 The service owns the shared HTTP/WSS and cryptographic profile descriptions, including explicit business-error outcomes in openapi.yaml and asyncapi.yaml. Android and Windows own their platform behavior, secure storage, client generation/adaptation, UI, and decisions about retrying message uploads after an error or uncertain response.
 
@@ -128,18 +128,7 @@ Use AES-256-GCM with the per-Pairing message key, a fresh cryptographically rand
 
 Binary ciphertext encodes ciphertext followed by its 16-byte tag. Wire byte strings use standard padded Base64. This profile uses no sequence field, replay bitmap or message AAD.
 
-The encrypted UTF-8 JSON is:
-
-~~~json
-{
-  "type": "verification_message",
-  "smsText": "Example verification message: 123456",
-  "otp": "123456",
-  "receivedAt": "2026-10-09T00:00:00Z"
-}
-~~~
-
-The first three fields are required; receivedAt is optional client-origin display metadata. Android verifies the OTP against the SMS before encryption. Windows checks authenticated type and payload format before displaying/copying.
+Service forwards the encrypted envelope unchanged. The Sender and Receiver Core designs will settle the shared plaintext schema for permitted content. [Remaining client decisions](https://github.com/BuddyLabsCo/pin-glide-service/issues/112#issuecomment-7847490459)
 
 Honor the random-IV GCM key-use bound: both clients together perform at most 2^32 encryptions under a message key, including confirmations; rekey/re-pair before that bound. This is a cryptographic use constraint, not a service usage quota or replay sequence.
 
@@ -147,7 +136,7 @@ No promise of forward secrecy or content-level/end-to-end replay rejection. Pair
 
 ## 6. Live delivery and status
 
-One Message ID is generated once by the Sender for one SMS operation; all Receiver ciphertexts share it. An upload contains Sender-selected Receiver IDs and their independent ciphertexts. Sender identity comes from U.
+The Sender generates one ID per Message and uses it for every selected Receiver. The upload contains each Receiver ID and its ciphertext. U identifies the Sender.
 
 For each processable entry:
 
@@ -160,11 +149,11 @@ For each processable entry:
 
 An existing terminal identity returns its retained result. An existing processing identity joins the original work and waits for that same terminal result within the caller's remaining budget; it never creates another send. Release the duplicate request's unnecessary ciphertext copy. If a processing record has no live owner after interruption, finalize interrupted when storage permits rather than resume it. If no terminal result can be obtained within the request budget, return HTTP 503 delivery_status_unavailable as an uncertain outcome; do not return normal pending success, overwrite the original work or initiate another send.
 
-Process entries in parallel. WSS write deadline is 2 seconds, ACK deadline 5 seconds after sending, total service batch budget 15 seconds. The budget is an upper bound, not a fixed delay or a promise that every end-to-end operation takes 15 seconds.
+The service processes entries in parallel within a 15-second upload budget. Each WSS write has up to 2 seconds, and the Receipt wait has up to 5 seconds after a successful write. Both use the remaining upload budget.
 
 Freeze the original authorization decision for an admitted request. Revocation after validation does not add a pre-send check. A new request validates again before historical-result lookup. Preserve old Delivery history when recording later authorization failures.
 
-Receiver ACK means arrival only. Send it after minimal correlation metadata is readable, before cryptographic/business validation. Invalid/decryption-failed business data does not suppress ACK. An unparseable frame with no usable correlation metadata is a protocol error, not a fabricated receipt.
+The Receiver sends a Receipt as soon as it can read the Sender and Message IDs. The Receipt confirms arrival alone. Validation, decryption, processing, and display happen afterward. A frame with unreadable correlation is a protocol error.
 
 HTTP authentication/whole-request parsing failures return ordinary 4xx errors. A processable batch returns 207 with one result per input entry. Invalid Receiver entries do not stop valid entries. Duplicate Receiver IDs within one batch are rejected per duplicated entry; unrelated unique entries continue, avoiding ambiguous selection of different ciphertexts for the same Delivery.
 
@@ -259,8 +248,8 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | DELETE /v2/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
 | POST /v2/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
 | POST /v1/model/credentials | Issuance deferred to paired Receiver authorization | Reject Sender credentials |
-| POST /v1/messages | U | Per-Receiver synchronous 207 results |
-| GET /v1/messages/{messageId} | U | Own metadata only, if retained; no ciphertext/history |
+| POST /v2/messages | U | Per-Receiver synchronous 207 results |
+| GET /v2/messages/{messageId} | U | Own metadata only, if retained; no ciphertext/history |
 | GET /health | none | Sanitized service/database health |
 
 ### HTTP requests and success responses
@@ -295,8 +284,8 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | DELETE /v2/pairing-sessions/{id} | No body | 204 before activation; cancel unfinished work and release its reservation |
 | POST /v2/pairing-sessions/{id}/receiver-token | operationId, attempt (0 or 1) | 200 {receiverId, receiverToken}; long-lived R has no expiry field |
 | POST /v1/model/credentials | No body | Refuse key issuance |
-| POST /v1/messages | messageId and items as defined below | 207 with requestId and one terminal result per input index |
-| GET /v1/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
+| POST /v2/messages | messageId and items as defined below | 207 with requestId and one terminal result per input index |
+| GET /v2/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
 | GET /health | No body | 200 {status: ok}; unavailable service/database returns sanitized 503 |
 
 Send credential-bearing success responses with `Cache-Control: no-store`. Return tokens only to the authorized holder. For ordinary logout, supply one credential. Send M or U as a bearer credential, or the current F in the `refreshToken` body field. A consumed F returns `401 credential_revoked` and leaves the family active. Ordinary logout preserves the registration, Pairings and Casdoor browser session.
@@ -405,7 +394,7 @@ HTTP categories and initial code mapping:
 
 Evaluate credential validity before protected resource state. An expired B therefore yields credential_expired; a valid owning M can receive pairing_session_expired for the same expired session. Normal same-message deduplication returns the retained/live Delivery result, rather than a duplicate-message conflict.
 
-For POST /v1/messages, whole-request validation covers the envelope (for example, missing messageId or an invalid items array). Once entries can be enumerated, item validation belongs to the per-entry 207 result, including malformed items. An invalid entry must not trigger whole-request 422 and suppress valid entries. Every result carries its original input index; include receiverId only if it can be read as a valid identifier.
+For POST /v2/messages, whole-request validation covers the envelope (for example, missing messageId or an invalid items array). Once entries can be enumerated, item validation belongs to the per-entry 207 result, including malformed items. An invalid entry must not trigger whole-request 422 and suppress valid entries. Every result carries its original input index; include receiverId only if it can be read as a valid identifier.
 
 Use the shared BusinessError object {code, detail, errors?} inside failed 207 items and WSS error messages. Keep HTTP-only Problem Details fields at the HTTP-error level. A 207 response uses application/json, carries requestId once at the top level, and has one result per input entry. received omits error; other terminal statuses require it. Item codes are receiver_not_authorized, duplicate_receiver, invalid_delivery_item, unsupported_crypto_version, offline, send_failed, ack_timeout and interrupted. Unknown, foreign, unpaired and revoked targets all use receiver_not_authorized externally; retain the specific internal rejection reason without exposing resource existence.
 
@@ -483,7 +472,6 @@ Client-only QR and handshake bytes are defined for interoperability:
 - QR is UTF-8 JSON containing version, cryptoVersion, sessionId, receiverId, recipientPublicKey and psk. Both versions are 1; public key and PSK use the sizes/encoding from section 5. Credentials and service URLs are absent. Clients use their configured service origin and check that service session metadata matches the QR references.
 - A pairing_relay payload is padded Base64 of UTF-8 JSON. HPKE setup uses kind: hpke_init, cryptoVersion: 1, enc and ciphertext; sealed plaintext contains type: pairing_init and challengeA.
 - Confirmation relay uses kind: key_confirmation, cryptoVersion: 1, nonce and ciphertext. Decrypted confirmation fields are the type/role/challenge fields defined in section 5. Challenges are padded Base64 of exactly 32 bytes. The service forwards these bytes without verifying client key material or decrypted challenges.
-- Delivery plaintext uses type: verification_message, smsText, otp and optional receivedAt as defined in section 5. A null model OTP never becomes a delivery payload.
 
 ### Protocol compatibility
 

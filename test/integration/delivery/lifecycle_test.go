@@ -25,7 +25,7 @@ func (e *environment) sendAbandonedUpload(credential, body string) (context.Canc
 		defer close(answered)
 
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost,
-			e.service.BaseURL+"/v1/messages", strings.NewReader(body))
+			e.service.BaseURL+"/v2/messages", strings.NewReader(body))
 		if err != nil {
 			answered <- uploadAttempt{err: err}
 			return
@@ -73,7 +73,7 @@ func TestBoundedShutdownInterruptsOwnedWork(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-shutdown", "openid-shutdown")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Stopped")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-shutdown"
 	answered := environment.sendUpload(sender.Uploader.Token, uploadBody(messageID, entryOf(receiverID, pairingID)))
@@ -120,7 +120,7 @@ func TestUploadOutlivesItsDisconnectedCaller(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-abandoned", "openid-abandoned")
 	receiverID, pairingID, receiverToken := environment.paired(t, sender, "Abandoned")
-	socket := receiverConnected(t, environment, receiverToken)
+	socket := receiverConnected(t, environment, receiverID, receiverToken)
 
 	const messageID = "message-abandoned"
 	abandon, answered := environment.sendAbandonedUpload(sender.Uploader.Token,
