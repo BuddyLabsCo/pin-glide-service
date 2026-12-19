@@ -166,7 +166,7 @@ export async function deliverOnce(
     throw new Error('live Delivery did not preserve its published correlation and bytes');
   }
   socket.sendJSON({
-    version: 1,
+    version: 2,
     type: 'receipt',
     senderId: frame.json.senderId,
     messageId: frame.json.messageId,

@@ -89,7 +89,7 @@ func (s *receiverStub) holdConfirm() (entered <-chan struct{}, release func()) {
 	defer s.mutex.Unlock()
 	s.entered = make(chan struct{}, 1)
 	s.gate = make(chan struct{})
-	return s.entered, func() { close(s.gate) }
+	return s.entered, sync.OnceFunc(func() { close(s.gate) })
 }
 
 // supersede commits the next generation of one Receiver, the way an approved
@@ -136,7 +136,11 @@ func newReceiverChannel(t *testing.T, receivers ReceiverAdmissions, presence *Pr
 		// The composed HTTP chain is what exposes the bearer credential, so the
 		// test supplies that one step rather than restating it in the socket.
 		ctx := observability.WithCredential(request.Context(), request.Header.Get(observability.CredentialHeader))
-		if err := socket.Serve(writer, request.WithContext(ctx), func() {}); err != nil {
+		switch socket.Serve(writer, request.WithContext(ctx), func() {}) {
+		case nil:
+		case ErrReceiverAlreadyConnected:
+			writer.WriteHeader(http.StatusConflict)
+		default:
 			writer.WriteHeader(http.StatusUnauthorized)
 		}
 	}))
@@ -296,6 +300,7 @@ func TestShutdownEndsAnUpgradeStillCommitting(t *testing.T) {
 	receivers := newReceiverStub("receiver-1")
 	channel := newReceiverChannel(t, receivers, presence)
 	entered, release := receivers.holdConfirm()
+	defer release()
 
 	ended := make(chan error, 1)
 	go func() {
@@ -311,6 +316,19 @@ func TestShutdownEndsAnUpgradeStillCommitting(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the upgrade never reached its final commit")
 	}
+
+	duplicate, response, err := channel.dial("receiver-1:1")
+	if err == nil {
+		_ = duplicate.CloseNow()
+		t.Fatal("a second upgrade committed while the first held the reservation")
+	}
+	if response == nil || response.StatusCode != http.StatusConflict {
+		t.Errorf("duplicate upgrade = %v, want 409", response)
+	}
+	if state := presence.State("receiver-1"); state.Online {
+		t.Errorf("a reserved upgrade published %+v, want offline", state)
+	}
+
 	channel.socket.Close()
 	release()
 
@@ -409,7 +427,7 @@ func TestDeviceRevokedReportsTheControlThenCloses(t *testing.T) {
 		t.Fatalf("decode revocation control: %v: %s", err, data)
 	}
 	if control.Version != protocol.WSSVersion || control.Type != "device_revoked" || control.ReceiverID != "receiver-1" {
-		t.Errorf("revocation control = %+v, want version 1 type device_revoked of receiver-1", control)
+		t.Errorf("revocation control = %+v, want version 2 type device_revoked of receiver-1", control)
 	}
 
 	if _, _, err := socket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {

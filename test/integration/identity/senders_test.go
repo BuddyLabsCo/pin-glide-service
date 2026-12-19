@@ -149,7 +149,7 @@ func TestSenderInventoryRequiresCurrentManagementCredential(t *testing.T) {
 	environment := startLogin(t)
 	environment.qq.Accept("owner", identity.Identity{AppID: "app", OpenID: "owner"})
 	actor := environment.loginOK(t, `{"qqCode":"owner","deviceName":"Actor"}`)
-	status, payload, _ := post(t, environment, "/v1/pairing-sessions", `{"mode":"new_receiver"}`)
+	status, payload, _ := post(t, environment, "/v2/pairing-sessions", `{"mode":"new_receiver"}`)
 	if status != http.StatusCreated {
 		t.Fatalf("create Pairing Session: %d %s", status, payload)
 	}

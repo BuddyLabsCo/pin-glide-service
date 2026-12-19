@@ -170,7 +170,7 @@ export class SmokeSession {
   }
 
   async verifyManagement(token) {
-    const result = await this.request({ path: '/v1/self/receivers', token });
+    const result = await this.request({ path: '/v2/self/receivers', token });
     if (result.status !== 200) throw new Error(`Management credential returned ${result.status}`);
     return result;
   }
@@ -260,7 +260,7 @@ export class SmokeSession {
     if (receiverID) body.receiverId = receiverID;
     const created = await this.request({
       method: 'POST',
-      path: '/v1/pairing-sessions',
+      path: '/v2/pairing-sessions',
       token,
       body,
     });
@@ -295,7 +295,7 @@ export class SmokeSession {
     if (options.alias !== undefined) body.alias = options.alias;
     const authorized = await this.request({
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/authorize`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/authorize`,
       token: this.token(label, 'user_session'),
       body,
     });
@@ -321,13 +321,13 @@ export class SmokeSession {
 
   async completePairing(label, pairing, socket) {
     if (!socket) socket = await this.openSocket({
-      path: `/v1/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/events`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/events`,
       token: pairing.token,
     });
     let senderSocket;
     try {
       senderSocket = await this.openSocket({
-        path: `/v1/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/events`,
+        path: `/v2/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/events`,
         token: this.token(label, 'user_session'),
       });
       await socket.next();
@@ -335,7 +335,7 @@ export class SmokeSession {
       const relayPayload = Buffer.from(`smoke-${pairing.sessionID}`).toString('base64');
       this.addSecret(relayPayload);
       socket.sendJSON({
-        version: 1,
+        version: 2,
         type: 'pairing_relay',
         sessionId: pairing.sessionID,
         payload: relayPayload,
@@ -356,7 +356,7 @@ export class SmokeSession {
   }
 
   async completePairingSide(label, pairing, restricted) {
-    const path = `/v1/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/complete`;
+    const path = `/v2/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/complete`;
     const result = await this.request({
       method: 'POST',
       path,
@@ -369,7 +369,7 @@ export class SmokeSession {
   async redeemReceiver(pairing, options = {}) {
     const request = {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/receiver-token`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(pairing.sessionID)}/receiver-token`,
       token: pairing.token,
       body: {
         operationId: options.operationID || this.newOperationID('redeem'),
@@ -462,7 +462,7 @@ SELECT json_build_object(
       await this.verifyManagement(management);
       await this.verifyUploader(uploader);
       await this.expectProblem(
-        { path: '/v1/self/receivers', token: renewal },
+        { path: '/v2/self/receivers', token: renewal },
         401,
         'credential_invalid',
       );

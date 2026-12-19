@@ -11,9 +11,59 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 )
+
+func TestCancellationWinsAgainstAnInFlightClaim(t *testing.T) {
+	environment := start(t)
+	sender := environment.sender(t, "code-cancel-claim", "openid-cancel-claim")
+	session, token := environment.createSession(t, "new_receiver", "", "")
+
+	tx, err := environment.pool.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(t.Context(), `
+		SELECT id FROM pin_glide.identity_accounts WHERE id = $1 FOR UPDATE`, sender.AccountID); err != nil {
+		t.Fatal(err)
+	}
+
+	type response struct {
+		status int
+		body   []byte
+	}
+	claimed := make(chan response, 1)
+	go func() {
+		defer close(claimed)
+		status, _, body := environment.authorize(t, session.SessionID, "", sender.UserSession.Token)
+		claimed <- response{status, body}
+	}()
+
+	// Pause the claim after its initial session read so cancellation commits first.
+	deadline := time.Now().Add(5 * time.Second)
+	for environment.count(t, `
+		SELECT count(*) FROM pg_stat_activity
+		WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF a'`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("Sender claim did not reach the Account lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status, body := environment.request(t, http.MethodDelete,
+		"/v2/pairing-sessions/"+session.SessionID, "", token); status != http.StatusNoContent {
+		t.Fatalf("Receiver cancellation = %d %s, want 204", status, body)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	result := <-claimed
+	if result.status != http.StatusGone || decodeProblem(t, result.body).Code != "pairing_session_closed" {
+		t.Fatalf("Sender claim after cancellation = %d %s, want 410 pairing_session_closed", result.status, result.body)
+	}
+}
 
 // reserveSlots claims one new_receiver session for each of count distinct
 // Receivers, so the Sender holds that many live reservations, and returns each
@@ -117,7 +167,7 @@ func TestPairingCapacityIsAtomicAndReleasesOnCancellation(t *testing.T) {
 	// Cancelling a claimed unfinished session releases its reservation, so the
 	// refused Receiver can be paired afterwards.
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+first.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
+		"/v2/pairing-sessions/"+first.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("cancel status = %d, want 204: %s", status, payload)
 	}
 	if status, _, payload := environment.authorize(t, vacated.SessionID, "", sender.UserSession.Token); status != http.StatusOK {
@@ -140,7 +190,7 @@ func TestPairingCapacityIsAtomicAndReleasesOnCancellation(t *testing.T) {
 	}
 
 	// A cancelled session stays closed for its former participants.
-	if status, payload := environment.post(t, "/v1/pairing-sessions/"+first.SessionID+"/authorize", `{}`, sender.UserSession.Token); status != http.StatusGone {
+	if status, payload := environment.post(t, "/v2/pairing-sessions/"+first.SessionID+"/authorize", `{}`, sender.UserSession.Token); status != http.StatusGone {
 		t.Errorf("cancelled session claim = %d, want 410: %s", status, payload)
 	}
 }

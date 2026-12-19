@@ -5,10 +5,10 @@ asyncapi: 3.1.0
 
 info:
   title: Pin Glide Service Realtime API
-  version: 1.0.0
+  version: 2.0.0
   description: |-
-    The Pin Glide v1 WebSocket surface. A client connects with the
-    `pin-glide.v1` subprotocol and presents its Bearer credential on the
+    The Pin Glide v2 WebSocket surface. A client connects with the
+    `pin-glide.v2` subprotocol and presents its Bearer credential on the
     upgrade request, never in a URL.
 
     Only the operations this service release implements are described here.
@@ -28,7 +28,7 @@ servers:
 
 channels:
   pairingSessionEvents:
-    address: /v1/pairing-sessions/{id}/events
+    address: /v2/pairing-sessions/{id}/events
     title: Restricted Pairing Session channel
     description: |-
       One Pairing Session's handshake channel. A participant subscribes with
@@ -42,7 +42,7 @@ channels:
 
       A subscription the service rejects before upgrading is an ordinary HTTP
       problem detail: 400 invalid_request when the upgrade did not offer the
-      pin-glide.v1 subprotocol, 401 credential_missing, credential_invalid or
+      pin-glide.v2 subprotocol, 401 credential_missing, credential_invalid or
       credential_expired, 404 resource_not_found, 409 device_registration_revoked
       for a permanently closed Sender registration, 410 pairing_session_expired
       or pairing_session_closed, or 503 service_unavailable. A credential's own
@@ -114,12 +114,12 @@ channels:
         $ref: '#/components/messages/error'
 
   receiverEvents:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
     title: Receiver delivery channel
     description: |-
       The single long-lived delivery channel of one Receiver, authenticated by
       its Receiver credential on the upgrade request. An upgrade must offer the
-      pin-glide.v1 subprotocol, and one that does not is rejected before the
+      pin-glide.v2 subprotocol, and one that does not is rejected before the
       upgrade with HTTP 400 invalid_request. One Receiver generation has one
       reserved or active slot: a second handshake with the same credential is
       rejected before the upgrade with HTTP 409 receiver_already_connected and

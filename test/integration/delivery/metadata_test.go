@@ -260,7 +260,7 @@ func TestMessageMetadataOutlivesPairingRemovalAndReceiverRevocation(t *testing.T
 
 	// The Sender removes one own association and the Account owner revokes the
 	// other Receiver, so neither Pairing forwards any more.
-	if status, payload := environment.request(t, http.MethodDelete, "/v1/self/pairings/"+removedPairing,
+	if status, payload := environment.request(t, http.MethodDelete, "/v2/self/pairings/"+removedPairing,
 		"", sender.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("association removal = %d: %s", status, payload)
 	}

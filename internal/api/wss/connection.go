@@ -43,7 +43,7 @@ const (
 // ErrSubprotocolRequired reports an upgrade that did not offer the one
 // subprotocol this surface speaks. The service publishes that requirement, so
 // an upgrade answer it never negotiated is refused before the 101.
-var ErrSubprotocolRequired = errors.New("pin-glide.v1 subprotocol required")
+var ErrSubprotocolRequired = errors.New(protocol.Subprotocol + " subprotocol required")
 
 // closeCodes names the standard WebSocket status code of each close intent. The
 // reason that travels with a Close comes from protocol.CloseCodes, so the

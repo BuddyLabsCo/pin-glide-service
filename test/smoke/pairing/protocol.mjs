@@ -12,7 +12,7 @@ export async function corruptPairingFrame(session) {
   try {
     await expectPairingState(socket, claimed);
     socket.sendJSON({
-      version: 1,
+      version: 2,
       type: 'pairing_relay',
       sessionId: claimed.sessionID,
     });
@@ -35,7 +35,7 @@ export async function expireClaimedReplacement(session) {
     await expectPairingState(socket, claimed);
     await expirePairingSession(session, claimed.sessionID);
     socket.sendJSON({
-      version: 1,
+      version: 2,
       type: 'pairing_relay',
       sessionId: claimed.sessionID,
       payload: Buffer.from('expired').toString('base64'),
@@ -44,7 +44,7 @@ export async function expireClaimedReplacement(session) {
     const sender = await session.expectProblem(
       {
         method: 'POST',
-        path: `/v1/pairing-sessions/${encodeURIComponent(claimed.sessionID)}/complete`,
+        path: `/v2/pairing-sessions/${encodeURIComponent(claimed.sessionID)}/complete`,
         token: session.token('pair2', 'user_session'),
         body: { keyConfirmation: 'confirmed' },
       },
@@ -54,7 +54,7 @@ export async function expireClaimedReplacement(session) {
     const receiver = await session.expectProblem(
       {
         method: 'POST',
-        path: `/v1/pairing-sessions/${encodeURIComponent(claimed.sessionID)}/complete`,
+        path: `/v2/pairing-sessions/${encodeURIComponent(claimed.sessionID)}/complete`,
         token: claimed.token,
         body: { keyConfirmation: 'confirmed' },
       },

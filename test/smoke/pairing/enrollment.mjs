@@ -33,7 +33,7 @@ export async function enrollReceiver(session, context) {
   const foreignClaim = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(created.sessionID)}/authorize`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(created.sessionID)}/authorize`,
       token: session.token('foreign', 'user_session'),
       body: {},
     },
@@ -43,7 +43,7 @@ export async function enrollReceiver(session, context) {
   const secondClaim = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(created.sessionID)}/authorize`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(created.sessionID)}/authorize`,
       token: session.token('pair2', 'user_session'),
       body: {},
     },
@@ -88,7 +88,7 @@ export async function enrollReceiver(session, context) {
     const senderInit = opaqueRelayPayload('hpke_init', 11);
     session.addSecret(senderInit);
     senderSocket.sendJSON({
-      version: 1,
+      version: 2,
       type: 'pairing_relay',
       sessionId: created.sessionID,
       payload: senderInit,
@@ -98,7 +98,7 @@ export async function enrollReceiver(session, context) {
     const receiverConfirmation = opaqueRelayPayload('key_confirmation', 21);
     session.addSecret(receiverConfirmation);
     receiverSocket.sendJSON({
-      version: 1,
+      version: 2,
       type: 'pairing_relay',
       sessionId: created.sessionID,
       payload: receiverConfirmation,
@@ -109,7 +109,7 @@ export async function enrollReceiver(session, context) {
     const absentConfirmation = opaqueRelayPayload('key_confirmation', 31);
     session.addSecret(absentConfirmation);
     senderSocket.sendJSON({
-      version: 1,
+      version: 2,
       type: 'pairing_relay',
       sessionId: created.sessionID,
       payload: absentConfirmation,
@@ -135,7 +135,7 @@ export async function enrollReceiver(session, context) {
     const liveAfterReconnect = opaqueRelayPayload('key_confirmation', 41);
     session.addSecret(liveAfterReconnect);
     receiverSocket.sendJSON({
-      version: 1,
+      version: 2,
       type: 'pairing_relay',
       sessionId: created.sessionID,
       payload: liveAfterReconnect,
@@ -155,7 +155,7 @@ export async function enrollReceiver(session, context) {
     const notReady = await session.expectProblem(
       {
         method: 'POST',
-        path: `/v1/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
+        path: `/v2/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
         token: created.token,
         body: { operationId: session.newOperationID('issuance-before-activation'), attempt: 0 },
       },
@@ -193,7 +193,7 @@ export async function enrollReceiver(session, context) {
       rejectedRedemptions[name] = await session.expectProblem(
         {
           method: 'POST',
-          path: `/v1/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
+          path: `/v2/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
           token,
           body: {
             operationId: rejectedOperationID,
@@ -217,7 +217,7 @@ export async function enrollReceiver(session, context) {
     const staleAttempt = await session.expectProblem(
       {
         method: 'POST',
-        path: `/v1/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
+        path: `/v2/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
         token: created.token,
         body: { operationId: operationID, attempt: 0 },
       },
@@ -249,7 +249,7 @@ export async function enrollReceiver(session, context) {
     const lateRedemption = await session.expectProblem(
       {
         method: 'POST',
-        path: `/v1/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
+        path: `/v2/pairing-sessions/${encodeURIComponent(created.sessionID)}/receiver-token`,
         token: created.token,
         body: { operationId: operationID, attempt: 1 },
       },

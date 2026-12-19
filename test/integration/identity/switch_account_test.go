@@ -370,7 +370,7 @@ func TestAccountSwitchSerializesWithAnInFlightKeyConfirmation(t *testing.T) {
 	go func() {
 		defer wait.Done()
 		confirmedStatus, confirmedPayload, _, confirmedFailure = concurrentPost(environment,
-			"/v1/pairing-sessions/session-switch-race-lock/complete",
+			"/v2/pairing-sessions/session-switch-race-lock/complete",
 			`{"keyConfirmation":"confirmed"}`, switcher.UserSession.Token)
 	}()
 	waitForPausedConfirmation(t, environment)

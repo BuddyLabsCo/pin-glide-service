@@ -39,7 +39,7 @@ func Register(api huma.API, handlers Handlers) {
 	registerAssociations(api, handlers)
 }
 
-// registerCreate installs POST /v1/pairing-sessions. The Receiver side creates
+// registerCreate installs POST /v2/pairing-sessions. The Receiver side creates
 // the context and holds the restricted token; a new or recovering Receiver is
 // anonymous, while attaching one more Sender to a credentialed Receiver is
 // authorized by the credential that Receiver already holds.
@@ -48,7 +48,7 @@ func registerCreate(api huma.API, handlers Handlers) {
 		OperationID:   "PostPairingSessions",
 		Tags:          []string{TagPairing},
 		Method:        http.MethodPost,
-		Path:          "/v1/pairing-sessions",
+		Path:          "/v2/pairing-sessions",
 		DefaultStatus: http.StatusCreated,
 		Summary:       "Create a restricted Pairing Session",
 		Description: "Creates one mode-fixed session that lives five minutes and hands its restricted credential only to the Receiver-side peer. " +
@@ -86,7 +86,7 @@ func registerCreate(api huma.API, handlers Handlers) {
 	})
 }
 
-// registerAuthorize installs POST /v1/pairing-sessions/{id}/authorize. The
+// registerAuthorize installs POST /v2/pairing-sessions/{id}/authorize. The
 // claiming Sender is fixed by the first successful claim, so a repeated call
 // by the same Sender is idempotent and another Sender is refused.
 func registerAuthorize(api huma.API, handlers Handlers) {
@@ -94,7 +94,7 @@ func registerAuthorize(api huma.API, handlers Handlers) {
 		OperationID: "PostPairingSessionAuthorize",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodPost,
-		Path:        "/v1/pairing-sessions/{id}/authorize",
+		Path:        "/v2/pairing-sessions/{id}/authorize",
 		Summary:     "Claim a Pairing Session for one Sender",
 		Description: "Fixes the claiming Sender for a session and reserves binding capacity for a new distinct Receiver. " +
 			"A repeated claim by the same Sender returns the same session; another Sender receives 409 pairing_session_claimed. " +
@@ -137,7 +137,7 @@ func registerAuthorize(api huma.API, handlers Handlers) {
 	})
 }
 
-// registerComplete installs POST /v1/pairing-sessions/{id}/complete. Each
+// registerComplete installs POST /v2/pairing-sessions/{id}/complete. Each
 // participant reports with its own credential, and the service derives the
 // reporting side from authentication rather than from a caller-supplied label.
 func registerComplete(api huma.API, handlers Handlers) {
@@ -145,7 +145,7 @@ func registerComplete(api huma.API, handlers Handlers) {
 		OperationID: "PostPairingSessionComplete",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodPost,
-		Path:        "/v1/pairing-sessions/{id}/complete",
+		Path:        "/v2/pairing-sessions/{id}/complete",
 		Summary:     "Report key confirmation for one Pairing Session side",
 		Description: "Records one participant's authenticated, mode-specific report. The claiming Sender reports with its management credential; the Receiver side reports with the session's restricted credential. A report states what its own holder did with the derived key; the service never sees or verifies that client key material, so the report is the side's own statement rather than proof, and a reported credential effect follows only the server-side checks below. Both reports atomically activate the session's reservation: a new_receiver session then becomes credential_ready, while an add_sender session completes without issuing a Receiver credential. Repeating a successful side's report is idempotent. " +
 			"A re-pairing commits its own Pairing ID and retires only the confirming Sender's association that this session replaced, and only while that association is still current; any other outcome fails with 409 operation_superseded and preserves the association that is current. " +
@@ -182,7 +182,7 @@ func registerComplete(api huma.API, handlers Handlers) {
 	})
 }
 
-// registerRedeem installs POST /v1/pairing-sessions/{id}/receiver-token. Only
+// registerRedeem installs POST /v2/pairing-sessions/{id}/receiver-token. Only
 // the Receiver-side restricted credential may redeem, and only a session whose
 // mode issues credentials.
 func registerRedeem(api huma.API, handlers Handlers) {
@@ -190,7 +190,7 @@ func registerRedeem(api huma.API, handlers Handlers) {
 		OperationID: "PostPairingSessionReceiverToken",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodPost,
-		Path:        "/v1/pairing-sessions/{id}/receiver-token",
+		Path:        "/v2/pairing-sessions/{id}/receiver-token",
 		Summary:     "Redeem the Pairing Session's Receiver credential",
 		Description: "Redeems one session's credential grant for the Receiver side and returns the long-lived Receiver credential to that holder only, as a no-store response. The session's one issuance operation orders the request by operationId and attempt: an equal or lower attempt and any competing operation are superseded, while the one higher attempt may replace a credential no one has proved possession of yet, so a lost response costs at most one retransmission. Once the credential proves possession, redemption can no longer rotate it. An add_sender session returns mode_forbids_credential_issue without touching credentials. The credential is stored as a digest only and never reaches the Sender, the QR or a session view. " +
 			"Redeeming a recover_receiver session replaces the credential of that shared Receiver for every Sender: it supersedes the grants of older sessions for the same Receiver, revokes the credential it replaces and ends that generation's reserved and active delivery connections before the replacement is handed out, so a delayed older issuance, an old redemption or a handshake already committing cannot revive the superseded access. " +
@@ -224,14 +224,14 @@ func registerRedeem(api huma.API, handlers Handlers) {
 	})
 }
 
-// registerCancel installs DELETE /v1/pairing-sessions/{id}. Cancellation
+// registerCancel installs DELETE /v2/pairing-sessions/{id}. Cancellation
 // releases the reservation only while the session may still continue.
 func registerCancel(api huma.API, handlers Handlers) {
 	huma.Register(api, huma.Operation{
 		OperationID: "DeletePairingSession",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodDelete,
-		Path:        "/v1/pairing-sessions/{id}",
+		Path:        "/v2/pairing-sessions/{id}",
 		Summary:     "Cancel an unfinished Pairing Session",
 		Description: "Cancels a session before activation and releases its reservation. " +
 			"Both participants are told the session closed, and the restricted channel stops relaying: its next frame closes the connection. " +

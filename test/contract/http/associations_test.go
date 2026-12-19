@@ -21,7 +21,7 @@ func TestPublishedHTTPDescriptionKeepsTheOwnAssociationContract(t *testing.T) {
 
 	list := operationOf(t, description, operationContract{
 		OperationID: "GetSelfReceivers",
-		Path:        "/v1/self/receivers",
+		Path:        "/v2/self/receivers",
 		Method:      "get",
 	})
 	listSuccess := successSchemaOf(t, description, list)
@@ -44,7 +44,7 @@ func TestPublishedHTTPDescriptionKeepsTheOwnAssociationContract(t *testing.T) {
 
 	rename := operationOf(t, description, operationContract{
 		OperationID: "PatchSelfPairing",
-		Path:        "/v1/self/pairings/{id}",
+		Path:        "/v2/self/pairings/{id}",
 		Method:      "patch",
 	})
 	assertAssociationSuccess(t, description, rename)
@@ -70,7 +70,7 @@ func TestPublishedHTTPDescriptionKeepsTheOwnAssociationContract(t *testing.T) {
 
 	remove := operationOf(t, description, operationContract{
 		OperationID: "DeleteSelfPairing",
-		Path:        "/v1/self/pairings/{id}",
+		Path:        "/v2/self/pairings/{id}",
 		Method:      "delete",
 	})
 	responses, _ := remove["responses"].(map[string]any)

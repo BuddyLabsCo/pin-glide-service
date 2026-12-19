@@ -62,28 +62,11 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		return Session{}, storageError(err)
 	}
 
-	if session.AuthorizedSenderID != "" {
-		if session.AuthorizedSenderID != request.SenderID {
-			return Session{}, ErrSessionClaimed
-		}
-		// Repeating a claim never extends the lifetime, so a lapsed session
-		// reports its own outcome instead of a fresh snapshot.
-		if session.Expired(now) {
-			return Session{}, ErrSessionExpired
-		}
-		if session.State == StateAwaitingConfirmation || session.State == StateCredentialReady {
-			return session, nil
-		}
-		if err := session.TerminalError(now); err != nil {
-			return Session{}, err
-		}
-		return Session{}, ErrSessionClosed
-	}
-	if err := session.TerminalError(now); err != nil {
+	if err := checkClaim(session, request.SenderID, now); err != nil {
 		return Session{}, err
 	}
-	if session.State != StateAwaitingAuthorization {
-		return Session{}, ErrSessionClosed
+	if session.AuthorizedSenderID != "" {
+		return session, nil
 	}
 
 	// The fresh owner proof of a recovery session is an external call, so it is
@@ -102,21 +85,16 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		if err := lockActiveSenderAccount(ctx, tx, request.SenderID); err != nil {
 			return err
 		}
-		claimed, err := claimSession(ctx, tx, request.SessionID, request.SenderID)
+		// Cancellation may have committed since the initial session read.
+		session, err := lockedSessionByID(ctx, tx, request.SessionID)
 		if err != nil {
 			return err
 		}
-		if !claimed {
-			// A concurrent authorization committed first. The caller keeps
-			// the idempotent or conflicting outcome of that claim.
-			owner, err := claimedSender(ctx, tx, request.SessionID)
-			if err != nil && !errors.Is(err, ErrSessionNotFound) {
-				return err
-			}
-			if owner == request.SenderID {
-				return nil
-			}
-			return ErrSessionClaimed
+		if err := checkClaim(session, request.SenderID, now); err != nil || session.AuthorizedSenderID != "" {
+			return err
+		}
+		if err := claimSession(ctx, tx, request.SessionID, request.SenderID); err != nil {
+			return err
 		}
 
 		switch session.Mode {
@@ -137,6 +115,23 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 	}
 	s.sessionChanged(authorized, now)
 	return authorized, nil
+}
+
+func checkClaim(session Session, senderID string, now time.Time) error {
+	if session.AuthorizedSenderID != "" && session.AuthorizedSenderID != senderID {
+		return ErrSessionClaimed
+	}
+	if session.Expired(now) {
+		return ErrSessionExpired
+	}
+	if session.AuthorizedSenderID != "" {
+		if session.State == StateAwaitingConfirmation || session.State == StateCredentialReady {
+			return nil
+		}
+	} else if session.State == StateAwaitingAuthorization {
+		return nil
+	}
+	return ErrSessionClosed
 }
 
 // Cancel releases an unfinished session and its reservation. After an

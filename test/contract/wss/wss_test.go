@@ -123,7 +123,7 @@ func TestPublishedWSSDescriptionReportsMissingCoverage(t *testing.T) {
 asyncapi: 3.1.0
 channels:
   receiverEvents:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
 operations:
   deliver:
     action: send
@@ -138,7 +138,7 @@ operations:
 asyncapi: 3.1.0
 channels:
   receiverEvents:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
 operations:
   deliver:
     action: send
@@ -155,7 +155,7 @@ operations:
 asyncapi: 3.1.0
 channels:
   receiverEvents:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
 operations: {}
 components:
   messages:
@@ -198,7 +198,7 @@ func TestPublishedWSSDescriptionAssemblesFromTheShippedDefinitions(t *testing.T)
 	// The channels the service actually serves are the ones the release
 	// documents, each with the authentication its upgrade requires.
 	channels, _ := description["channels"].(map[string]any)
-	for _, address := range []string{"/v1/receiver/events", "/v1/pairing-sessions/{id}/events"} {
+	for _, address := range []string{"/v2/receiver/events", "/v2/pairing-sessions/{id}/events"} {
 		if !channelWithAddress(channels, address) {
 			t.Errorf("the shipped WSS description does not declare the channel %s: %v", address, channels)
 		}
@@ -211,10 +211,10 @@ func TestPublishedWSSDescriptionAssemblesFromTheShippedDefinitions(t *testing.T)
 	}
 }
 
-// v1Inventory is every application message of the adopted v1 contract: the
+// v2Inventory is every application message of the adopted v2 contract: the
 // channel that carries it, the direction it travels in, the type a released
 // client matches on and the shared payload schema it resolves.
-var v1Inventory = []struct {
+var v2Inventory = []struct {
 	address string
 	action  string
 	schema  string
@@ -223,40 +223,40 @@ var v1Inventory = []struct {
 	// The Receiver's single delivery channel: the service writes one delivery
 	// per admitted Delivery, reports what withdrew a Sender's authority, and
 	// accepts only the arrival Receipt of the authenticated Receiver.
-	{address: "/v1/receiver/events", action: "send", schema: "Delivery", name: "delivery"},
-	{address: "/v1/receiver/events", action: "send", schema: "PairingRemoved", name: "pairing_removed"},
-	{address: "/v1/receiver/events", action: "send", schema: "DeviceRevoked", name: "device_revoked"},
-	{address: "/v1/receiver/events", action: "receive", schema: "Receipt", name: "receipt"},
+	{address: "/v2/receiver/events", action: "send", schema: "Delivery", name: "delivery"},
+	{address: "/v2/receiver/events", action: "send", schema: "PairingRemoved", name: "pairing_removed"},
+	{address: "/v2/receiver/events", action: "send", schema: "DeviceRevoked", name: "device_revoked"},
+	{address: "/v2/receiver/events", action: "receive", schema: "Receipt", name: "receipt"},
 	// One Pairing Session's restricted channel: opaque relay traffic in both
 	// directions, the session state, the credential notice and the recoverable
 	// application error. Only this channel carries error: a delivery-channel
 	// frame the service cannot read is a protocol error that closes instead.
-	{address: "/v1/pairing-sessions/{id}/events", action: "receive", schema: "PairingRelayIn", name: "pairing_relay"},
-	{address: "/v1/pairing-sessions/{id}/events", action: "send", schema: "PairingRelayOut", name: "pairing_relay"},
-	{address: "/v1/pairing-sessions/{id}/events", action: "send", schema: "PairingState", name: "pairing_state"},
-	{address: "/v1/pairing-sessions/{id}/events", action: "send", schema: "CredentialReady", name: "credential_ready"},
-	{address: "/v1/pairing-sessions/{id}/events", action: "send", schema: "WSSError", name: "error"},
+	{address: "/v2/pairing-sessions/{id}/events", action: "receive", schema: "PairingRelayIn", name: "pairing_relay"},
+	{address: "/v2/pairing-sessions/{id}/events", action: "send", schema: "PairingRelayOut", name: "pairing_relay"},
+	{address: "/v2/pairing-sessions/{id}/events", action: "send", schema: "PairingState", name: "pairing_state"},
+	{address: "/v2/pairing-sessions/{id}/events", action: "send", schema: "CredentialReady", name: "credential_ready"},
+	{address: "/v2/pairing-sessions/{id}/events", action: "send", schema: "WSSError", name: "error"},
 }
 
-// The shipped description must publish every message of the adopted v1
+// The shipped description must publish every message of the adopted v2
 // inventory, so a released client reads the direction, the message name, the
 // channel and the exact payload schema from the description instead of guessing
 // them from the service.
-func TestPublishedWSSDescriptionCarriesTheAdoptedV1Inventory(t *testing.T) {
+func TestPublishedWSSDescriptionCarriesTheAdoptedV2Inventory(t *testing.T) {
 	definitions, err := os.ReadFile(definitionsPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", definitionsPath, err)
 	}
 	description := published(t, definitions)
 
-	for _, message := range v1Inventory {
+	for _, message := range v2Inventory {
 		t.Run(message.action+"-"+message.schema, func(t *testing.T) {
 			assertChannelMessage(t, description, message.address, message.action, message.schema, message.name)
 		})
 	}
 }
 
-// The shipped description must carry nothing beyond the adopted v1 inventory: a
+// The shipped description must carry nothing beyond the adopted v2 inventory: a
 // message type a released client does not know is a protocol error, so a new
 // service-initiated message needs a new negotiated version rather than
 // appearing on this one.
@@ -294,14 +294,14 @@ func TestPublishedWSSDescriptionCarriesNothingBeyondTheAdoptedV1Inventory(t *tes
 		}
 	}
 
-	adopted := make([]string, 0, len(v1Inventory))
-	for _, message := range v1Inventory {
+	adopted := make([]string, 0, len(v2Inventory))
+	for _, message := range v2Inventory {
 		adopted = append(adopted, message.action+" "+message.address+" "+message.schema)
 	}
 	slices.Sort(carried)
 	slices.Sort(adopted)
 	if !slices.Equal(carried, adopted) {
-		t.Errorf("the shipped description carries %v, want the adopted v1 inventory %v", carried, adopted)
+		t.Errorf("the shipped description carries %v, want the adopted v2 inventory %v", carried, adopted)
 	}
 }
 

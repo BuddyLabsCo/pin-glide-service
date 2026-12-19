@@ -62,7 +62,7 @@ export async function exerciseCapacity(session) {
   const stillFull = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(sixth.sessionID)}/authorize`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(sixth.sessionID)}/authorize`,
       token: session.token('pair1', 'user_session'),
       body: {},
     },
@@ -72,7 +72,7 @@ export async function exerciseCapacity(session) {
 
   const canceled = await session.request({
     method: 'DELETE',
-    path: `/v1/pairing-sessions/${encodeURIComponent(reservations[0].sessionID)}`,
+    path: `/v2/pairing-sessions/${encodeURIComponent(reservations[0].sessionID)}`,
     token: session.token('pair1', 'user_session'),
   });
   if (canceled.status !== 204) throw new Error(`Pending reservation cancellation returned ${canceled.status}`);
@@ -81,7 +81,7 @@ export async function exerciseCapacity(session) {
   const afterCancelFull = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(lapsed.sessionID)}/authorize`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(lapsed.sessionID)}/authorize`,
       token: session.token('pair1', 'user_session'),
       body: {},
     },
@@ -94,7 +94,7 @@ export async function exerciseCapacity(session) {
   const afterExpiryFull = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(lapsed.sessionID)}/authorize`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(lapsed.sessionID)}/authorize`,
       token: session.token('pair1', 'user_session'),
       body: {},
     },

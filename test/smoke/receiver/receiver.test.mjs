@@ -147,7 +147,7 @@ test('a live delivery is correlated and acknowledged before its replay check', a
   assert.equal(delivered.messageId, 'message-1');
   assert.equal(delivered.status, 'received');
   assert.deepEqual(receipts, [{
-    version: 1,
+    version: 2,
     type: 'receipt',
     senderId: 'sender-1',
     messageId: 'message-1',

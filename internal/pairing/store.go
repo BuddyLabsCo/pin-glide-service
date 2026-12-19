@@ -65,38 +65,14 @@ WHERE id = $1`, sessionID, string(state))
 	return err
 }
 
-// claimedSender returns the Sender that claimed a session, or an empty string
-// while the session is unclaimed.
-func claimedSender(ctx context.Context, tx *sql.Tx, sessionID string) (string, error) {
-	var row model.PairingSessions
-	err := table.PairingSessions.
-		SELECT(table.PairingSessions.AuthorizedSenderID).
-		FROM(table.PairingSessions).
-		WHERE(table.PairingSessions.ID.EQ(postgres.String(sessionID))).
-		QueryContext(ctx, tx, &row)
-	if errors.Is(err, qrm.ErrNoRows) {
-		return "", ErrSessionNotFound
-	}
-	if err != nil || row.AuthorizedSenderID == nil {
-		return "", err
-	}
-	return *row.AuthorizedSenderID, nil
-}
-
-// claimSession records the first successful claim of a session. The update is
-// guarded on the unclaimed state, so a concurrent claim cannot overwrite it.
-func claimSession(ctx context.Context, tx *sql.Tx, sessionID, senderID string) (bool, error) {
-	result, err := table.PairingSessions.
+// claimSession records a claim after the caller locks the unclaimed session.
+func claimSession(ctx context.Context, tx *sql.Tx, sessionID, senderID string) error {
+	_, err := table.PairingSessions.
 		UPDATE(table.PairingSessions.AuthorizedSenderID, table.PairingSessions.State).
 		SET(postgres.String(senderID), enum.PairingSessionState.AwaitingConfirmation).
-		WHERE(table.PairingSessions.ID.EQ(postgres.String(sessionID)).
-			AND(table.PairingSessions.AuthorizedSenderID.IS_NULL())).
+		WHERE(table.PairingSessions.ID.EQ(postgres.String(sessionID))).
 		ExecContext(ctx, tx)
-	if err != nil {
-		return false, err
-	}
-	updated, err := result.RowsAffected()
-	return updated == 1, err
+	return err
 }
 
 // reservePairing records the Pairing ID a session allocated.

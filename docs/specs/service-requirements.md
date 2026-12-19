@@ -1,6 +1,8 @@
 # Pin Glide Service Functional Specification
 
-Status: approved functional specification and shared v1 contract, adopted by the user in [the functional resolution](https://github.com/BuddyLabsCo/pin-glide-service/issues/2#issuecomment-6080960446). The agreed behavior includes the standard business-error response, Sender lifecycle and concrete route/schema/crypto framing. Sender message-retry policy and repository performance testing are outside service scope. Runtime implementation, generated YAML and cross-client interoperability remain future validation.
+The original functional specification defined the shared v1 contract, including business errors, the Sender lifecycle, schemas, and framing. Sender login, Pairing, and Receiver connections now use v2. [Original resolution](https://github.com/BuddyLabsCo/pin-glide-service/issues/2#issuecomment-6080960446) · [Approved v2 contract](https://github.com/BuddyLabsCo/pin-glide-service/issues/120#issuecomment-7846611709)
+
+Sender message-retry policy and repository performance testing are outside Service scope. Cross-client interoperability remains a release check.
 
 Canonical planning context: [Wayfinder map: service requirements and shared protocol](https://github.com/BuddyLabsCo/pin-glide-service/issues/1) and [Clarify service functional requirements and shared client contracts](https://github.com/BuddyLabsCo/pin-glide-service/issues/2). The source baseline is service commit 566ec02e9c0a8a89b073f3f11cd1c3d68051c4e7.
 
@@ -39,7 +41,7 @@ When re-pairing the same Sender/Receiver, keep the old Pairing active until both
 
 ### Binding capacity
 
-Each Sender has at most 5 distinct associated Receivers. Active bindings and confirmed pending reservations must be admitted atomically; failed/canceled/expired reservations release capacity. Re-pairing the same Receiver does not consume a second slot. Removed/revoked bindings do not count.
+Each Sender can hold at most five distinct Receivers across active Pairings and live reservations. The Service checks and reserves capacity in one transaction. Canceling or expiring a reservation frees its slot if the Sender holds no other reservation or active Pairing for that Receiver. Re-pairing the same Receiver uses one slot.
 
 Reject a sixth distinct Receiver with receiver_limit_reached. There is no additional approved Account/device-count quota, payload-size cap, request-size cap, per-user usage quota or billing system. Mandatory protocol validation and fixed cryptographic lengths remain. No unbounded-capacity guarantee is implied.
 
@@ -235,7 +237,7 @@ No Account allowlist, invitation or project usage/billing quota. Provider-enforc
 
 ## 9. Wire conventions and operation inventory
 
-HTTP prefix is /v1; WSS subprotocol is pin-glide.v1. Required operations follow.
+Sender login and Pairing use the `/v2` routes below. Both WebSocket channels negotiate `pin-glide.v2`.
 
 IDs are opaque strings; callers do not infer identity or authority from them. Message IDs must be randomly generated and never reused for another SMS. Timestamps use RFC 3339 UTC. Binary values use padded Base64. Credentials use Authorization: Bearer for HTTP/WSS where applicable, never query strings.
 
@@ -246,23 +248,23 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | POST /v1/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
 | POST /v1/auth/logout | valid Sender self access credential or F; M for switch_account | Revoke current Sender credentials; Account switching also removes own Pairings |
 | GET /v1/self/account | M or active current-generation R | Own Account identity and cached display profile |
-| GET /v1/self/receivers | M | Own Receiver list, aliases and presence |
-| PATCH /v1/self/pairings/{id} | M | Rename own association alias |
-| DELETE /v1/self/pairings/{id} | M | Remove own association only |
+| GET /v2/self/receivers | M | Own Receiver list, aliases and presence |
+| PATCH /v2/self/pairings/{id} | M | Rename own association alias |
+| DELETE /v2/self/pairings/{id} | M | Remove own association only |
 | POST /v1/devices/{id}/revoke | M plus fresh WeChat or QQ proof | Account-owner security revocation |
-| POST /v1/pairing-sessions | none for new/recovery; R for add_sender | Create a mode-fixed restricted 5-minute context |
-| POST /v1/pairing-sessions/{id}/authorize | M; fresh WeChat or QQ proof for recovery | Confirm owner; reserve capacity only for a new distinct Pairing |
-| POST /v1/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
-| DELETE /v1/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
-| POST /v1/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
+| POST /v2/pairing-sessions | none for new/recovery; R for add_sender | Create a mode-fixed restricted 5-minute context |
+| POST /v2/pairing-sessions/{id}/authorize | M; fresh WeChat or QQ proof for recovery | Confirm owner; reserve capacity only for a new distinct Pairing |
+| POST /v2/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
+| DELETE /v2/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
+| POST /v2/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
 | POST /v1/model/credentials | Issuance deferred to paired Receiver authorization | Reject Sender credentials |
 | POST /v1/messages | U | Per-Receiver synchronous 207 results |
 | GET /v1/messages/{messageId} | U | Own metadata only, if retained; no ciphertext/history |
 | GET /health | none | Sanitized service/database health |
 
-### HTTP request and success contracts: v1
+### HTTP requests and success responses
 
-The following definitions form the shared v1 contract. Sender ID and Receiver ID are the deviceId of their respective registration roles. AppID and Account ownership are configured/derived by the service, not supplied as caller-controlled authority.
+Sender ID and Receiver ID are the deviceId of their respective registration roles. AppID and Account ownership are configured/derived by the service, not supplied as caller-controlled authority.
 
 Common response objects:
 
@@ -282,15 +284,15 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | POST /v1/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
 | GET /v1/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |
 | GET /v1/self/account | No body or Account selector | 200 AccountProfile; 401 credential_missing/credential_invalid/credential_expired, 409 device_registration_revoked for a revoked Sender, 503 service_unavailable |
-| GET /v1/self/receivers | No body | 200 {items: ReceiverAssociation[]} |
-| PATCH /v1/self/pairings/{id} | alias string | 200 ReceiverAssociation with the updated own alias |
-| DELETE /v1/self/pairings/{id} | No body | 204; remove only the current Sender's association |
+| GET /v2/self/receivers | No body | 200 {items: ReceiverAssociation[]} |
+| PATCH /v2/self/pairings/{id} | alias string | 200 ReceiverAssociation with the updated own alias |
+| DELETE /v2/self/pairings/{id} | No body | 204; remove only the current Sender's association |
 | POST /v1/devices/{id}/revoke | exactly one of wechatCode or qqCode for fresh same-Account owner verification | 204; apply the device-specific security-revocation lifecycle |
-| POST /v1/pairing-sessions | mode; existing receiverId for add_sender/recover_receiver | 201 {session: PairingSessionView, pairingToken, pairingTokenExpiresAt}; new_receiver allocates receiverId, add_sender also authenticates existing R |
-| POST /v1/pairing-sessions/{id}/authorize | Optional own alias; recovery also requires exactly one of wechatCode or qqCode | 200 PairingSessionView after owner/capacity checks; repeated confirmation by the same Sender returns the same authorized session |
-| POST /v1/pairing-sessions/{id}/complete | keyConfirmation: confirmed; recovery may instead report not_available; Windows recovery also reports retainedPairingIds | 200 PairingSessionView; derive the reporting side from M/B and apply mode-specific completion |
-| DELETE /v1/pairing-sessions/{id} | No body | 204 before activation; cancel unfinished work and release its reservation |
-| POST /v1/pairing-sessions/{id}/receiver-token | operationId, attempt (0 or 1) | 200 {receiverId, receiverToken}; long-lived R has no expiry field |
+| POST /v2/pairing-sessions | mode; existing receiverId for add_sender/recover_receiver | 201 {session: PairingSessionView, pairingToken, pairingTokenExpiresAt}; new_receiver allocates receiverId, add_sender also authenticates existing R |
+| POST /v2/pairing-sessions/{id}/authorize | Optional own alias; recovery also requires exactly one of wechatCode or qqCode | 200 PairingSessionView after owner/capacity checks; repeated confirmation by the same Sender returns the same authorized session |
+| POST /v2/pairing-sessions/{id}/complete | keyConfirmation: confirmed; recovery may instead report not_available; Windows recovery also reports retainedPairingIds | 200 PairingSessionView; derive the reporting side from M/B and apply mode-specific completion |
+| DELETE /v2/pairing-sessions/{id} | No body | 204 before activation; cancel unfinished work and release its reservation |
+| POST /v2/pairing-sessions/{id}/receiver-token | operationId, attempt (0 or 1) | 200 {receiverId, receiverToken}; long-lived R has no expiry field |
 | POST /v1/model/credentials | No body | Refuse key issuance |
 | POST /v1/messages | messageId and items as defined below | 207 with requestId and one terminal result per input index |
 | GET /v1/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
@@ -300,7 +302,7 @@ Send credential-bearing success responses with Cache-Control: no-store. Tokens a
 
 Unknown or purged message metadata returns 404 resource_not_found. The metadata query contains admitted Delivery records rather than an upload-request history; rejected-only input without an admitted Delivery does not create a queryable Delivery. A request's HTTP 207 response still reports every rejected input. Live processing is observable as processing in this GET only; unavailable storage or an unconfirmable result returns the standard 503. Resolve orphaned work as interrupted under the existing lifecycle.
 
-### Pairing session state: v1
+### Pairing Session state
 
 State is awaiting_authorization, awaiting_confirmation, credential_ready, credential_issued, completed, canceled, expired or superseded. The absolute session/B lifetime remains five minutes.
 
@@ -429,7 +431,7 @@ Before HTTP 101, WSS handshake rejection uses the same HTTP Problem Details resp
 
 ~~~json
 {
-  "version": 1,
+  "version": 2,
   "type": "error",
   "requestId": "req-example",
   "sessionId": "session-example",
@@ -446,8 +448,8 @@ Unrecoverable WSS errors close with standard meanings: 1002 for protocol/version
 
 | Endpoint | Credential | Exchanges |
 | --- | --- | --- |
-| /v1/receiver/events | R | Service delivery/control; Receiver receipt; native Ping/Pong |
-| /v1/pairing-sessions/{id}/events | owning M or receiver-side B | Opaque handshake, state changes, credential-ready notification |
+| /v2/receiver/events | R | Service delivery/control; Receiver receipt; native Ping/Pong |
+| /v2/pairing-sessions/{id}/events | owning M or receiver-side B | Opaque handshake, state changes, credential-ready notification |
 
 R does not open an additional pairing WSS: use B or multiplex session traffic without a second R-authenticated delivery connection.
 
@@ -455,9 +457,9 @@ Delivery contains version, senderId, receiverId, pairingId, messageId, cryptoVer
 
 Pairing messages contain sessionId, side and opaque payload; derive allowed side from authentication. Control types include pairing_state, credential_ready, pairing_removed and device_revoked. No control response leaks R to Android or any client encryption key to the service.
 
-### Message definitions and directions: v1
+### WebSocket messages and directions
 
-Every application WSS message contains version: 1 and type. Native Ping/Pong and Close retain their WebSocket control-frame formats.
+Every WSS application message carries `version: 2` and `type`. Native Ping/Pong and Close retain their WebSocket control-frame formats.
 
 | Channel and direction | Type | Required payload fields beyond version/type |
 | --- | --- | --- |
@@ -480,9 +482,9 @@ Client-only QR and handshake bytes are defined for interoperability:
 - Confirmation relay uses kind: key_confirmation, cryptoVersion: 1, nonce and ciphertext. Decrypted confirmation fields are the type/role/challenge fields defined in section 5. Challenges are padded Base64 of exactly 32 bytes. The service forwards these bytes without verifying client key material or decrypted challenges.
 - Delivery plaintext uses type: verification_message, smsText, otp and optional receivedAt as defined in section 5. A null model OTP never becomes a delivery payload.
 
-### v1 compatibility
+### Protocol compatibility
 
-Published release descriptions remain immutable. v1 permits compatible optional-field additions; recipients tolerate unknown optional fields. Existing required fields, field meanings, credentials and Receipt milestone remain stable. Because unknown application message types are protocol errors, a new server-initiated type requires a new negotiated protocol version rather than being sent to an old v1 client. Incompatible fields/semantics likewise require a new HTTP/WSS protocol version and separately versioned release contracts. Advertise supported versions and changes in release notes; client generation remains client-owned.
+Published release descriptions remain immutable. Recipients tolerate unknown optional fields. Existing required fields, field meanings, credentials and Receipt milestone remain stable. Because unknown application message types are protocol errors, a new server-initiated type requires a new negotiated protocol version rather than being sent to clients using an earlier version. Incompatible fields/semantics likewise require a new HTTP/WSS protocol version and separately versioned release contracts. Advertise supported versions and changes in release notes; client generation remains client-owned.
 
 Document before release: successful/failed handshake HTTP responses, message directions, correlation, unknown version/type handling, malformed-frame behavior and close codes. Standard closes: 1000 normal, 1001 server going away, 1002 protocol error, 1007 invalid text encoding, 1008 credential/policy revocation and 1011 unexpected server error. Rejected second connections use HTTP 409 before upgrade.
 

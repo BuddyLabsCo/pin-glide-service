@@ -48,9 +48,9 @@ func TestReceiverDeliveryChannelRefusesBeforeTheUpgrade(t *testing.T) {
 			wantCode:   "invalid_request",
 		},
 		{
-			name:       "another subprotocol",
+			name:       "legacy subprotocol",
 			credential: issued.ReceiverToken,
-			protocol:   "pin-glide.v2",
+			protocol:   "pin-glide.v1",
 			wantStatus: http.StatusBadRequest,
 			wantCode:   "invalid_request",
 		},
@@ -70,7 +70,7 @@ func TestReceiverDeliveryChannelRefusesBeforeTheUpgrade(t *testing.T) {
 		},
 	} {
 		t.Run(refused.name, func(t *testing.T) {
-			_, response := upgradeRawSocket(t, environment.service.BaseURL, "/v1/receiver/events",
+			_, response := upgradeRawSocket(t, environment.service.BaseURL, "/v2/receiver/events",
 				refused.credential, refused.protocol)
 			refuseUpgrade(t, response, refused.wantStatus, refused.wantCode)
 		})
@@ -96,9 +96,9 @@ func TestReceiverDeliveryChannelClosesOnAnUnknownMessageType(t *testing.T) {
 	environment := start(t)
 	issued := environment.redeemReceiver(t, "code-receiver-protocol", "openid-receiver-protocol", "op-receiver-protocol")
 
-	socket := dialRawSocket(t, environment.service.BaseURL, "/v1/receiver/events",
+	socket := dialRawSocket(t, environment.service.BaseURL, "/v2/receiver/events",
 		issued.ReceiverToken, protocol.Subprotocol)
-	socket.writeFrame(t, rawText, []byte(`{"version":1,"type":"delivery"}`))
+	socket.writeFrame(t, rawText, []byte(`{"version":2,"type":"delivery"}`))
 	socket.requireCloseFrame(t, int(websocket.StatusProtocolError))
 }
 
@@ -108,7 +108,7 @@ func TestReceiverDeliveryChannelClosesOnABinaryFrame(t *testing.T) {
 	environment := start(t)
 	issued := environment.redeemReceiver(t, "code-receiver-binary", "openid-receiver-binary", "op-receiver-binary")
 
-	socket := dialRawSocket(t, environment.service.BaseURL, "/v1/receiver/events",
+	socket := dialRawSocket(t, environment.service.BaseURL, "/v2/receiver/events",
 		issued.ReceiverToken, protocol.Subprotocol)
 	socket.writeFrame(t, rawBinary, []byte{0x01, 0x02})
 	if reason := socket.requireCloseFrame(t, int(websocket.StatusProtocolError)); reason != "protocol_error" {
@@ -122,7 +122,7 @@ func TestReceiverDeliveryChannelClosesOnInvalidTextEncoding(t *testing.T) {
 	environment := start(t)
 	issued := environment.redeemReceiver(t, "code-receiver-encoding", "openid-receiver-encoding", "op-receiver-encoding")
 
-	socket := dialRawSocket(t, environment.service.BaseURL, "/v1/receiver/events",
+	socket := dialRawSocket(t, environment.service.BaseURL, "/v2/receiver/events",
 		issued.ReceiverToken, protocol.Subprotocol)
 	socket.writeFrame(t, rawText, []byte{0xff})
 	if reason := socket.requireCloseFrame(t, int(websocket.StatusInvalidFramePayloadData)); reason != "invalid_payload" {
@@ -136,7 +136,7 @@ func TestShutdownClosesTheDeliveryChannel(t *testing.T) {
 	environment := start(t)
 	issued := environment.redeemReceiver(t, "code-receiver-shutdown", "openid-receiver-shutdown", "op-receiver-shutdown")
 
-	socket := dialRawSocket(t, environment.service.BaseURL, "/v1/receiver/events",
+	socket := dialRawSocket(t, environment.service.BaseURL, "/v2/receiver/events",
 		issued.ReceiverToken, protocol.Subprotocol)
 	receiverPresence(t, environment.service, issued.ReceiverID, true, 5*time.Second)
 

@@ -18,33 +18,33 @@ export async function receiverSurface(session, primary, shared, unrelated) {
   const primaryToken = primary.receiverToken;
   const initial = await waitForPresence(session, 'receiver-main', primary.pairingID, 'offline', presenceWait);
   const missing = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
   }, 401, 'credential_missing');
   const malformed = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: 'not-a-receiver-credential',
   }, 401, 'credential_invalid');
   const noProtocol = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: primaryToken,
     protocol: '',
   }, 400, 'invalid_request');
   const wrongProtocol = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: primaryToken,
-    protocol: 'pin-glide.v2',
+    protocol: 'pin-glide.v1',
   }, 400, 'invalid_request');
   const wrongScopeManagement = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: session.token('receiver-main', 'user_session'),
   }, 401, 'credential_invalid');
   const wrongScopeRefresh = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: session.token('receiver-main', 'refresh'),
   }, 401, 'credential_invalid');
   const managementSurface = await exactProblem(
     session,
-    { path: '/v1/self/receivers', token: primaryToken },
+    { path: '/v2/self/receivers', token: primaryToken },
     401,
     'credential_invalid',
   );
@@ -63,7 +63,7 @@ export async function receiverSurface(session, primary, shared, unrelated) {
     session,
     {
       method: 'POST',
-      path: '/v1/pairing-sessions',
+      path: '/v2/pairing-sessions',
       token: primaryToken,
       body: { mode: 'add_sender', receiverId: unrelated.receiverID },
     },
@@ -74,7 +74,7 @@ export async function receiverSurface(session, primary, shared, unrelated) {
     session,
     {
       method: 'POST',
-      path: '/v1/pairing-sessions',
+      path: '/v2/pairing-sessions',
       token: unrelated.receiverToken,
       body: { mode: 'add_sender', receiverId: primary.receiverID },
     },
@@ -100,7 +100,7 @@ export async function receiverSurface(session, primary, shared, unrelated) {
     }
 
     duplicate = await rejectedUpgrade(session, {
-      path: '/v1/receiver/events',
+      path: '/v2/receiver/events',
       token: primaryToken,
     }, 409, 'receiver_already_connected');
     const stillOnline = await waitForPresence(session, 'receiver-main', primary.pairingID, 'online', presenceWait);
@@ -222,21 +222,21 @@ export async function frameClosures(session, pairing) {
   const missingCorrelation = await closeByFrame(
     session,
     pairing,
-    socket => socket.sendText('{"version":1,"type":"receipt"}'),
+    socket => socket.sendText('{"version":2,"type":"receipt"}'),
     1002,
     closeMeaning[1002],
   );
   const unknownType = await closeByFrame(
     session,
     pairing,
-    socket => socket.sendText('{"version":1,"type":"delivery"}'),
+    socket => socket.sendText('{"version":2,"type":"delivery"}'),
     1002,
     closeMeaning[1002],
   );
   const wrongVersion = await closeByFrame(
     session,
     pairing,
-    socket => socket.sendText('{"version":2,"type":"receipt","senderId":"s","messageId":"m"}'),
+    socket => socket.sendText('{"version":1,"type":"receipt","senderId":"s","messageId":"m"}'),
     1002,
     closeMeaning[1002],
   );
@@ -250,7 +250,7 @@ export async function frameClosures(session, pairing) {
   const malformedJson = await closeByFrame(
     session,
     pairing,
-    socket => socket.sendText('{"version":1,"type":"receipt"'),
+    socket => socket.sendText('{"version":2,"type":"receipt"'),
     1002,
     closeMeaning[1002],
   );
@@ -266,7 +266,7 @@ export async function frameClosures(session, pairing) {
   try {
     await waitForPresence(session, 'receiver-main', pairing.pairingID, 'online', presenceWait);
     tolerant.sendJSON({
-      version: 1,
+      version: 2,
       type: 'receipt',
       senderId: 'sender-future',
       messageId: 'message-future',

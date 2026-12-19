@@ -66,7 +66,7 @@ func TestRecoveryRequiresTheOwningSendersFreshProof(t *testing.T) {
 	}
 
 	// An unknown Receiver is invisible at creation as well.
-	status, payload = environment.post(t, "/v1/pairing-sessions", `{"mode":"recover_receiver","receiverId":"unknown"}`, "")
+	status, payload = environment.post(t, "/v2/pairing-sessions", `{"mode":"recover_receiver","receiverId":"unknown"}`, "")
 	if status != http.StatusNotFound {
 		t.Errorf("recovery of an unknown Receiver = %d, want 404: %s", status, payload)
 	}

@@ -66,7 +66,7 @@ func TestPairingChannelRelaysOnlyBetweenItsParticipants(t *testing.T) {
 	// A different session's credential cannot subscribe to this session, so
 	// sessions stay isolated.
 	url := "ws" + strings.TrimPrefix(environment.service.BaseURL, "http") +
-		"/v1/pairing-sessions/" + other.SessionID + "/events"
+		"/v2/pairing-sessions/" + other.SessionID + "/events"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if socket, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
@@ -80,7 +80,7 @@ func TestPairingChannelRelaysOnlyBetweenItsParticipants(t *testing.T) {
 	}
 
 	// Malformed framing is a protocol violation rather than relayed traffic.
-	writeFrame(t, receiverSocket, `{"version":1,"type":"pairing_relay","sessionId":"`+created.SessionID+`"}`)
+	writeFrame(t, receiverSocket, `{"version":2,"type":"pairing_relay","sessionId":"`+created.SessionID+`"}`)
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, _, err := receiverSocket.Read(ctx); err == nil {
@@ -154,7 +154,7 @@ func TestPairingReconnectSnapshotsStateWithoutReplay(t *testing.T) {
 	// A canceled session is closed for both former participants: neither can
 	// subscribe to it again.
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+created.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
+		"/v2/pairing-sessions/"+created.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("cancel status = %d, want 204: %s", status, payload)
 	}
 	for _, rejected := range []rejectedSubscription{
@@ -195,7 +195,7 @@ func assertSubscriptionRejected(t *testing.T, environment *environment, sessionI
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(environment.service.BaseURL, "http") +
-		"/v1/pairing-sessions/" + sessionID + "/events"
+		"/v2/pairing-sessions/" + sessionID + "/events"
 	socket, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + rejected.credential}},
 		Subprotocols: []string{protocol.Subprotocol},

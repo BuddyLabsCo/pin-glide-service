@@ -92,7 +92,7 @@ func TestDeliveryUsesTheCommittedConnectionOnly(t *testing.T) {
 	// A Receipt of this version reaches the sink attributed to the Receiver the
 	// connection authenticated, never to a Receiver the frame names.
 	if err := socket.Write(ctx, websocket.MessageText,
-		[]byte(`{"version":1,"type":"receipt","senderId":"sender-1","messageId":"message-1"}`)); err != nil {
+		[]byte(`{"version":2,"type":"receipt","senderId":"sender-1","messageId":"message-1"}`)); err != nil {
 		t.Fatalf("write receipt: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -124,7 +124,7 @@ func TestFrameWithoutReceiptCorrelationClosesTheConnection(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := socket.Write(ctx, websocket.MessageText, []byte(`{"version":1,"type":"receipt"}`)); err != nil {
+	if err := socket.Write(ctx, websocket.MessageText, []byte(`{"version":2,"type":"receipt"}`)); err != nil {
 		t.Fatalf("write frame: %v", err)
 	}
 	if _, _, err := socket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusProtocolError {

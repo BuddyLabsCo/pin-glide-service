@@ -47,7 +47,7 @@ func TestPairingChannelRequiresThePublishedSubprotocol(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(environment.service.BaseURL, "http") +
-		"/v1/pairing-sessions/" + created.SessionID + "/events"
+		"/v2/pairing-sessions/" + created.SessionID + "/events"
 	socket, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
 	})
@@ -83,25 +83,25 @@ func TestPairingChannelClosesOnProtocolViolations(t *testing.T) {
 		{
 			name: "another message version",
 			frame: func(sessionID string) string {
-				return `{"version":2,"type":"pairing_relay","sessionId":"` + sessionID + `","payload":"AAAA"}`
+				return `{"version":1,"type":"pairing_relay","sessionId":"` + sessionID + `","payload":"AAAA"}`
 			},
 		},
 		{
 			name: "an unknown message type",
 			frame: func(sessionID string) string {
-				return `{"version":1,"type":"delivery","sessionId":"` + sessionID + `","payload":"AAAA"}`
+				return `{"version":2,"type":"delivery","sessionId":"` + sessionID + `","payload":"AAAA"}`
 			},
 		},
 		{
 			name: "another session",
 			frame: func(string) string {
-				return `{"version":1,"type":"pairing_relay","sessionId":"session-somewhere-else","payload":"AAAA"}`
+				return `{"version":2,"type":"pairing_relay","sessionId":"session-somewhere-else","payload":"AAAA"}`
 			},
 		},
 		{
 			name: "a payload that is not padded Base64",
 			frame: func(sessionID string) string {
-				return `{"version":1,"type":"pairing_relay","sessionId":"` + sessionID + `","payload":"not base64!"}`
+				return `{"version":2,"type":"pairing_relay","sessionId":"` + sessionID + `","payload":"not base64!"}`
 			},
 		},
 	}
@@ -130,7 +130,7 @@ func TestPairingChannelClosesOnInvalidTextEncoding(t *testing.T) {
 	environment.authorize(t, created.SessionID, "", sender.UserSession.Token)
 
 	socket := dialRawSocket(t, environment.service.BaseURL,
-		"/v1/pairing-sessions/"+created.SessionID+"/events", token, protocol.Subprotocol)
+		"/v2/pairing-sessions/"+created.SessionID+"/events", token, protocol.Subprotocol)
 	var snapshot struct {
 		Type string `json:"type"`
 	}
@@ -153,7 +153,7 @@ func TestPairingChannelClosesOnABinaryFrame(t *testing.T) {
 	environment.authorize(t, created.SessionID, "", sender.UserSession.Token)
 
 	socket := dialRawSocket(t, environment.service.BaseURL,
-		"/v1/pairing-sessions/"+created.SessionID+"/events", token, protocol.Subprotocol)
+		"/v2/pairing-sessions/"+created.SessionID+"/events", token, protocol.Subprotocol)
 	var snapshot struct {
 		Type string `json:"type"`
 	}
@@ -223,7 +223,7 @@ func TestPairingChannelClosesOnSessionClosure(t *testing.T) {
 	// Cancel is the owner's decision: the session closes for both participants
 	// without activating a Pairing.
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+created.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
+		"/v2/pairing-sessions/"+created.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("cancel status = %d, want 204: %s", status, payload)
 	}
 
@@ -321,7 +321,7 @@ func TestPairingChannelToleratesUnknownOptionalFields(t *testing.T) {
 	readInitialSnapshot(t, senderSocket)
 
 	payload := base64.StdEncoding.EncodeToString([]byte("extended-frame"))
-	writeFrame(t, receiverSocket, `{"version":1,"type":"pairing_relay","sessionId":"`+created.SessionID+
+	writeFrame(t, receiverSocket, `{"version":2,"type":"pairing_relay","sessionId":"`+created.SessionID+
 		`","payload":"`+payload+`","futureField":{"nested":true}}`)
 
 	var relayed struct {

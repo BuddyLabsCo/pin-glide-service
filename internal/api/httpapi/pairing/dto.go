@@ -11,7 +11,7 @@ import (
 // TagPairing groups the published pairing operations.
 const TagPairing = "pairing"
 
-// CreateRequest is the accepted POST /v1/pairing-sessions body. The mode fixes
+// CreateRequest is the accepted POST /v2/pairing-sessions body. The mode fixes
 // the session's purpose; receiverId is present exactly for the modes that act
 // on an existing Receiver. new_receiver and recover_receiver creation carry no
 // credential, so the Receiver side holds only the restricted token it receives
@@ -23,14 +23,14 @@ type CreateRequest struct {
 }
 
 // AuthorizeRequest is the accepted POST
-// /v1/pairing-sessions/{id}/authorize body.
+// /v2/pairing-sessions/{id}/authorize body.
 type AuthorizeRequest struct {
 	Alias      string `json:"alias,omitempty" maxLength:"256" doc:"Replacement for the claiming Sender's own alias; omit it to preserve the current alias"`
 	WeChatCode string `json:"wechatCode,omitempty" maxLength:"512" doc:"Fresh WeChat authorization; required for recover_receiver when no QQ proof is sent"`
 	QQCode     string `json:"qqCode,omitempty" maxLength:"512" doc:"Fresh QQ authorization; required for recover_receiver when no WeChat proof is sent"`
 }
 
-// CompleteRequest is the accepted POST /v1/pairing-sessions/{id}/complete
+// CompleteRequest is the accepted POST /v2/pairing-sessions/{id}/complete
 // body. One report confirms that the authenticated side saved the derived
 // Pairing key and checked its peer's key confirmation; the service never sees
 // or verifies that client key material. A recovery report instead states which
@@ -41,7 +41,7 @@ type CompleteRequest struct {
 }
 
 // RedeemRequest is the accepted POST
-// /v1/pairing-sessions/{id}/receiver-token body. The operation ID and attempt
+// /v2/pairing-sessions/{id}/receiver-token body. The operation ID and attempt
 // order the one permitted retransmission of a redemption whose response was
 // lost.
 type RedeemRequest struct {

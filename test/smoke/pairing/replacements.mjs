@@ -29,7 +29,7 @@ export async function replaceAssociation(session, context) {
   const failedReport = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(canceled.sessionID)}/complete`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(canceled.sessionID)}/complete`,
       token: session.token('pair2', 'user_session'),
       body: { keyConfirmation: 'not_available' },
     },
@@ -38,7 +38,7 @@ export async function replaceAssociation(session, context) {
   );
   const canceledResponse = await session.request({
     method: 'DELETE',
-    path: `/v1/pairing-sessions/${encodeURIComponent(canceled.sessionID)}`,
+    path: `/v2/pairing-sessions/${encodeURIComponent(canceled.sessionID)}`,
     token: session.token('pair2', 'user_session'),
   });
   if (canceledResponse.status !== 204) throw new Error(`Replacement cancellation returned ${canceledResponse.status}`);
@@ -51,7 +51,7 @@ export async function replaceAssociation(session, context) {
   const expiredSenderReport = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(expired.sessionID)}/complete`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(expired.sessionID)}/complete`,
       token: session.token('pair2', 'user_session'),
       body: { keyConfirmation: 'confirmed' },
     },
@@ -61,7 +61,7 @@ export async function replaceAssociation(session, context) {
   const expiredReceiverReport = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(expired.sessionID)}/complete`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(expired.sessionID)}/complete`,
       token: expired.token,
       body: { keyConfirmation: 'confirmed' },
     },
@@ -111,7 +111,7 @@ export async function replaceAssociation(session, context) {
   const rightReceiver = await session.expectProblem(
     {
       method: 'POST',
-      path: `/v1/pairing-sessions/${encodeURIComponent(right.sessionID)}/complete`,
+      path: `/v2/pairing-sessions/${encodeURIComponent(right.sessionID)}/complete`,
       token: right.token,
       body: { keyConfirmation: 'confirmed' },
     },

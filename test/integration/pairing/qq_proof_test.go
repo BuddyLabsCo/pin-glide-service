@@ -68,7 +68,7 @@ func TestQQProofSupportsRecoveryAndPermanentDeviceRevocation(t *testing.T) {
 	if status != http.StatusNoContent {
 		t.Fatalf("QQ Sender revocation status = %d, want 204: %s", status, payload)
 	}
-	request, err := http.NewRequest(http.MethodGet, environment.service.BaseURL+"/v1/self/receivers", nil)
+	request, err := http.NewRequest(http.MethodGet, environment.service.BaseURL+"/v2/self/receivers", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

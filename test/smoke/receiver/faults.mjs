@@ -25,7 +25,7 @@ export async function issuanceGeneration(session) {
   const original = await session.redeemReceiver(claimed, { operationID, attempt: 0 });
   const current = await session.redeemReceiver(claimed, { operationID, attempt: 1 });
   const stale = await rejectedUpgrade(session, {
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: original.receiverToken,
   }, 401, 'credential_invalid');
 
@@ -55,7 +55,7 @@ export async function invalidatedGeneration(session) {
       renderInvalidateReceiverCredentialSQL(session.plan, invalidated.receiverID),
     );
     const rejected = await rejectedUpgrade(session, {
-      path: '/v1/receiver/events',
+      path: '/v2/receiver/events',
       token: invalidated.receiverToken,
     }, 401, 'credential_invalid');
     const facts = await receiverCredentialFacts(session, invalidated.receiverID);
@@ -132,7 +132,7 @@ export async function restartAndReconnect(session, pairing) {
 export async function heartbeatLoss(session) {
   const paired = await pairReceiver(session, 'receiver-other');
   const socket = await session.openSocket({
-    path: '/v1/receiver/events',
+    path: '/v2/receiver/events',
     token: paired.receiverToken,
     answerPings: false,
   });

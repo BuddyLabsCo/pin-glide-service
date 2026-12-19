@@ -35,7 +35,7 @@ func (e *environment) claimRecovery(t *testing.T, sessionID, code, openID string
 func (e *environment) reportRecovery(t *testing.T, sessionID, credential, body string) (int, sessionView, []byte) {
 	t.Helper()
 
-	status, payload := e.post(t, "/v1/pairing-sessions/"+sessionID+"/complete", body, credential)
+	status, payload := e.post(t, "/v2/pairing-sessions/"+sessionID+"/complete", body, credential)
 	if status != http.StatusOK {
 		return status, sessionView{}, payload
 	}
