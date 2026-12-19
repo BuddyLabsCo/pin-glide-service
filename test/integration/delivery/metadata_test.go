@@ -110,6 +110,17 @@ func TestMessageMetadataReportsRetainedOutcomes(t *testing.T) {
 	if status != http.StatusNotFound {
 		t.Errorf("another Sender reads %s with status %d, want 404", messageID, status)
 	}
+
+	sameAccount := environment.sender(t, "code-same-account", "openid-metadata")
+	status, _, payload = environment.message(t, sameAccount.Uploader.Token, messageID)
+	if status != http.StatusNotFound || decodeProblem(t, payload).Code != "resource_not_found" {
+		t.Errorf("same-Account Sender's U returned %d, want 404 resource_not_found", status)
+	}
+
+	status, _, payload = environment.message(t, sender.UserSession.Token, messageID)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Errorf("owning Sender's M returned %d, want 401 credential_invalid", status)
+	}
 }
 
 // TestRegisteredWorkWithoutAnOwnerIsInterrupted shows registered work no live

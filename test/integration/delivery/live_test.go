@@ -270,7 +270,7 @@ func TestAdmittedWorkKeepsItsAuthorityThroughRevocation(t *testing.T) {
 
 	const messageID = "message-frozen"
 	answered := environment.directUpload(sender.Uploader.Token, directRequest(messageID, receiverID, pairingID))
-	frame := environment.channel.nextWrite(t)
+	frame := environment.channel.nextWrite(t).frame
 	if frame.MessageID != messageID || frame.PairingID != pairingID {
 		t.Fatalf("the attempted write = %+v, want the admitted entry of %s", frame, messageID)
 	}

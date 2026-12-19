@@ -99,17 +99,22 @@ func TestServeAnswersRoutingFallbacksWithProblems(t *testing.T) {
 		}
 	})
 
-	t.Run("v1 responses are not cacheable", func(t *testing.T) {
-		response, err := service.do(t, http.MethodGet, "/v2/messages/example", "")
-		if err != nil {
-			t.Fatalf("GET /v2/messages/example: %v", err)
-		}
-		defer func() { _ = response.Body.Close() }()
+	for _, path := range []string{"/v1/self/account", "/v2/messages/example"} {
+		t.Run("uncacheable "+path, func(t *testing.T) {
+			response, err := service.do(t, http.MethodGet, path, "")
+			if err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+			defer func() { _ = response.Body.Close() }()
 
-		if cacheControl := response.Header.Get("Cache-Control"); cacheControl != "no-store" {
-			t.Fatalf("Cache-Control = %q, want no-store", cacheControl)
-		}
-	})
+			if response.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", response.StatusCode)
+			}
+			if cacheControl := response.Header.Get("Cache-Control"); cacheControl != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", cacheControl)
+			}
+		})
+	}
 
 	// The published contract travels as an offline release artifact, so the
 	// process must not re-expose Huma's schema or documentation routes.

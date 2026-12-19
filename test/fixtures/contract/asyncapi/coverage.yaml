@@ -33,7 +33,7 @@ operations:
     channel:
       $ref: '#/channels/receiverEvents'
     security:
-      - receiverToken: []
+      - $ref: '#/components/securitySchemes/receiverToken'
     messages:
       - $ref: '#/channels/receiverEvents/messages/delivery'
   receiveReceipt:
@@ -41,7 +41,7 @@ operations:
     channel:
       $ref: '#/channels/receiverEvents'
     security:
-      - receiverToken: []
+      - $ref: '#/components/securitySchemes/receiverToken'
     messages:
       - $ref: '#/channels/receiverEvents/messages/receipt'
 

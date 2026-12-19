@@ -113,15 +113,23 @@ type work struct {
 // terminal outcome after the caller disconnects, and nothing recovers or
 // resends ciphertext afterwards.
 func (s *Service) Upload(ctx context.Context, uploadCredential string, request Request) ([]Result, error) {
-	senderID, err := s.authenticator.Authenticate(ctx, uploadCredential)
+	deadline := time.Now().Add(s.batchBudget)
+	authCtx, cancelAuth := context.WithDeadline(ctx, deadline)
+	senderID, err := s.authenticator.Authenticate(authCtx, uploadCredential)
+	authErr := authCtx.Err()
+	cancelAuth()
+	if authErr == context.DeadlineExceeded && ctx.Err() == nil {
+		return nil, unavailable(authErr)
+	}
 	if err != nil {
 		return nil, err
 	}
+	if authErr != nil {
+		return nil, authErr
+	}
 
-	// The batch budget is measured from admission, and the caller's own
-	// cancellation ends its wait rather than the work it registered.
-	deadline := time.Now().UTC().Add(s.batchBudget)
-	batch, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	// The WebSocket writer can retain its context, so leave HTTP credentials behind.
+	batch, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 
 	duplicated := duplicatedReceivers(request.Items)
@@ -425,7 +433,7 @@ func (s *Service) working(identity key) bool {
 func duplicatedReceivers(items []Item) map[string]bool {
 	entries := map[string]int{}
 	for _, item := range items {
-		if item.ReceiverID != "" {
+		if validItemID(item.ReceiverID) {
 			entries[item.ReceiverID]++
 		}
 	}
@@ -442,6 +450,9 @@ func duplicatedReceivers(items []Item) map[string]bool {
 // reject builds the terminal result of one entry this invocation did not
 // forward.
 func reject(index int, receiverID string, err error) Result {
+	if !validItemID(receiverID) {
+		receiverID = ""
+	}
 	return Result{Index: index, ReceiverID: receiverID, Status: protocol.DeliveryRejected, Err: err}
 }
 

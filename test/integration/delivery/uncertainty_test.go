@@ -10,6 +10,7 @@ import (
 	"time"
 
 	domain "github.com/BuddyLabsCo/pin-glide-service/internal/delivery"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 )
 
@@ -20,8 +21,9 @@ type writeDecision struct {
 }
 
 type writeAttempt struct {
-	frame   protocol.Delivery
-	timeout time.Duration
+	frame         protocol.Delivery
+	timeout       time.Duration
+	hasCredential bool
 }
 
 // controlledChannel is the live delivery channel of a test that decides what
@@ -45,21 +47,25 @@ func newControlledChannel() *controlledChannel {
 // Deliver reports one write attempt and waits for the test's decision about it.
 func (c *controlledChannel) Deliver(ctx context.Context, _ string, frame protocol.Delivery) (bool, error) {
 	deadline, _ := ctx.Deadline()
-	c.writes <- writeAttempt{frame: frame, timeout: time.Until(deadline)}
+	c.writes <- writeAttempt{
+		frame:         frame,
+		timeout:       time.Until(deadline),
+		hasCredential: observability.CredentialFrom(ctx) != "",
+	}
 	decision := <-c.decisions
 	return decision.delivered, decision.err
 }
 
 // nextWrite waits for one write attempt to reach the channel.
-func (c *controlledChannel) nextWrite(t *testing.T) protocol.Delivery {
+func (c *controlledChannel) nextWrite(t *testing.T) writeAttempt {
 	t.Helper()
 
 	select {
 	case attempt := <-c.writes:
-		return attempt.frame
+		return attempt
 	case <-time.After(5 * time.Second):
 		t.Fatal("no delivery write reached the channel")
-		return protocol.Delivery{}
+		return writeAttempt{}
 	}
 }
 
@@ -103,6 +109,8 @@ CREATE TRIGGER delay_delivery_claim BEFORE INSERT ON pin_glide.delivery_deliveri
 FOR EACH ROW EXECUTE FUNCTION pin_glide.delay_delivery_claim()
 `)
 
+	timer := time.NewTimer(domain.BatchBudget + time.Second)
+	defer timer.Stop()
 	finished := environment.directUpload(sender.Uploader.Token, directRequest("message-slow-admission", receiverID, pairingID))
 	select {
 	case attempt := <-environment.channel.writes:
@@ -110,11 +118,16 @@ FOR EACH ROW EXECUTE FUNCTION pin_glide.delay_delivery_claim()
 		if attempt.timeout <= 0 || attempt.timeout > 1500*time.Millisecond {
 			t.Errorf("write timeout = %v, want at most the remaining 1.5 seconds", attempt.timeout)
 		}
-		expectOutcome(t, <-finished, 0, receiverID, "send_failed", domain.ErrSendFailed)
 	case outcome := <-finished:
 		t.Fatalf("upload finished before attempting a write: %v", outcome.err)
-	case <-time.After(domain.BatchBudget + time.Second):
+	case <-timer.C:
 		t.Fatal("upload exceeded its batch budget")
+	}
+	select {
+	case outcome := <-finished:
+		expectOutcome(t, outcome, 0, receiverID, "send_failed", domain.ErrSendFailed)
+	case <-timer.C:
+		t.Fatal("upload exceeded its batch budget during finalization")
 	}
 }
 
@@ -143,7 +156,8 @@ func (e *environment) directUpload(credential string, request domain.Request) <-
 	finished := make(chan directOutcome, 1)
 	go func() {
 		defer close(finished)
-		results, err := e.delivery.Upload(context.Background(), credential, request)
+		ctx := observability.WithCredential(context.Background(), "Bearer "+credential)
+		results, err := e.delivery.Upload(ctx, credential, request)
 		finished <- directOutcome{results: results, err: err}
 	}()
 	return finished
@@ -184,11 +198,18 @@ func TestWriteFailureAfterAPossibleArrivalIsTerminal(t *testing.T) {
 	const messageID = "message-send-failed"
 	answered := environment.directUpload(sender.Uploader.Token, directRequest(messageID, receiverID, pairingID))
 
-	frame := environment.channel.nextWrite(t)
+	attempt := environment.channel.nextWrite(t)
+	frame := attempt.frame
 	if frame.MessageID != messageID || frame.ReceiverID != receiverID || frame.Ciphertext != syntheticCiphertext {
 		t.Fatalf("the attempted write = %+v, want the submitted entry of %s", frame, messageID)
 	}
 	environment.channel.fail(errors.New("connection reset"))
+	if attempt.timeout <= 0 || attempt.timeout > 2*time.Second {
+		t.Errorf("ordinary write timeout = %v, want a positive timeout no greater than two seconds", attempt.timeout)
+	}
+	if attempt.hasCredential {
+		t.Error("the Receiver transport received a Sender credential in the write context")
+	}
 
 	outcome := <-answered
 	expectOutcome(t, outcome, 0, receiverID, "send_failed", domain.ErrSendFailed)
@@ -212,7 +233,7 @@ func TestDuplicateCallerWithoutASharedResultReportsUncertainty(t *testing.T) {
 	owner := environment.directUpload(sender.Uploader.Token, directRequest(messageID, receiverID, pairingID))
 	// The owner's send is in flight and stays so, which is what keeps the
 	// identity live for the whole budget of every caller that joins it.
-	frame := environment.channel.nextWrite(t)
+	frame := environment.channel.nextWrite(t).frame
 	if frame.MessageID != messageID {
 		t.Fatalf("the attempted write = %+v, want %s", frame, messageID)
 	}

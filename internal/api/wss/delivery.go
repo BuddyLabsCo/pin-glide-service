@@ -41,6 +41,9 @@ func (s *ReceiverSocket) Deliver(ctx context.Context, receiverID string, frame p
 		// happen for a frame the service builds itself.
 		return false, err
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if err := socket.Write(ctx, websocket.MessageText, encoded); err != nil {
 		return false, err
 	}

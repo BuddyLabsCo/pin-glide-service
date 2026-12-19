@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 )
@@ -149,7 +151,7 @@ func TerminalError(status protocol.DeliveryStatus) error {
 // non-Base64 value, a nonce that is not 96 bits or a ciphertext that cannot
 // hold a 128-bit tag and a payload is an invalid item.
 func (item Item) validate() error {
-	if item.ReceiverID == "" || item.PairingID == "" {
+	if !validItemID(item.ReceiverID) || !validItemID(item.PairingID) {
 		return ErrInvalidItem
 	}
 	if item.CryptoVersion == nil {
@@ -162,6 +164,10 @@ func (item Item) validate() error {
 		return ErrInvalidItem
 	}
 	return nil
+}
+
+func validItemID(id string) bool {
+	return id != "" && utf8.RuneCountInString(id) <= 128 && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
 // decodedLength reports whether value is padded Base64 of an acceptable

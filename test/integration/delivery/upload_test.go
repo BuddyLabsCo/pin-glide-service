@@ -4,6 +4,7 @@ package delivery_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -92,6 +93,10 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 		notAnObject,
 		entryWith("receiver-unversioned", livePairing,
 			`"cryptoVersion":2,"nonce":"`+syntheticNonce+`","ciphertext":"`+syntheticCiphertext+`"`),
+		entryOf("receiver-bad-pairing", `pairing\u0000suffix`),
+		entryOf("receiver-long-pairing", strings.Repeat("p", 129)),
+		entryOf(`receiver\u0000suffix`, livePairing),
+		entryOf(strings.Repeat("r", 129), livePairing),
 	))
 
 	// Only the entry with current authority reaches the Receiver.
@@ -105,7 +110,7 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	if status != http.StatusMultiStatus {
 		t.Fatalf("upload status = %d: %s", status, payload)
 	}
-	if len(response.Results) != 9 {
+	if len(response.Results) != 13 {
 		t.Fatalf("upload answered %d results, want one per input entry: %s", len(response.Results), payload)
 	}
 
@@ -118,6 +123,10 @@ func TestUploadAnswersOneIndexedTerminalResultPerEntry(t *testing.T) {
 	expectResult(t, response, 6, offline, "offline", "offline")
 	expectResult(t, response, 7, "", "rejected", "invalid_delivery_item")
 	expectResult(t, response, 8, "receiver-unversioned", "rejected", "unsupported_crypto_version")
+	expectResult(t, response, 9, "receiver-bad-pairing", "rejected", "invalid_delivery_item")
+	expectResult(t, response, 10, "receiver-long-pairing", "rejected", "invalid_delivery_item")
+	expectResult(t, response, 11, "", "rejected", "invalid_delivery_item")
+	expectResult(t, response, 12, "", "rejected", "invalid_delivery_item")
 
 	if stored := environment.statusOf(t, sender.SenderID, messageID, live); stored != "received" {
 		t.Errorf("the stored live Delivery status = %q, want received", stored)
