@@ -313,6 +313,7 @@ var (
 type Authenticator interface {
 	Authenticate(ctx context.Context, rawCredential string, scope string) (string, error)
 	AuthenticateTx(ctx context.Context, tx *sql.Tx, rawCredential string, scope string) (string, error)
+	LockSenderTx(ctx context.Context, tx *sql.Tx, senderID string) error
 }
 
 // DeliveryNotifier reports the committed effects the Receiver's live delivery

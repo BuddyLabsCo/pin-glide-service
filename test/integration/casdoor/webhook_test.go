@@ -123,6 +123,46 @@ func webhookFixture(t *testing.T) map[string]string {
 	return event
 }
 
+func TestWebhookRejectsAmbiguousIdentityAndAcceptsCorrection(t *testing.T) {
+	postgres := harness.StartPostgres(t)
+	postgres.ApplySchema(t, "pin_glide")
+	fake := fakecasdoor.New(t)
+	var deps api.Dependencies
+	fake.Configure(t, &deps)
+	service := harness.StartServiceWithDependencies(t, postgres.DSN, deps)
+	sender := webhookLogin(t, service, fake, nil)
+	event := webhookFixture(t)
+	fake.StatusFault.Store("disabled")
+
+	object := event["object"]
+	for _, test := range []struct {
+		fields string
+		status int
+	}{
+		{`"id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","id":"` + fakecasdoor.Subject + `","owner":"buddylabs"`, http.StatusUnprocessableEntity},
+		{`"id":"` + fakecasdoor.Subject + `","owner":"other","OWNER":"buddylabs"`, http.StatusUnauthorized},
+		{`"id":"` + fakecasdoor.Subject + `","id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","owner":"other"`, http.StatusUnauthorized},
+	} {
+		event["object"] = "{" + test.fields + "}"
+		postWebhook(t, service, event, fakecasdoor.HookSecret, test.status)
+		assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusOK)
+	}
+	event["object"] = object
+	payload, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postWebhookJSON(t, service, `{"organization":"other",`+string(payload[1:]), fakecasdoor.HookSecret, http.StatusUnprocessableEntity)
+	assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusOK)
+
+	postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusOK)
+	assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusUnauthorized)
+	event["object"] = `{"id":"` + fakecasdoor.Subject + `","id":"5fca9744-724b-47fc-a3c7-e14ae11464d7","owner":"buddylabs"}`
+	postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusOK)
+	fake.StatusFault.Store("unavailable")
+	postWebhook(t, service, event, fakecasdoor.HookSecret, http.StatusOK)
+}
+
 func webhookLogin(t *testing.T, service *harness.Service, fake *fakecasdoor.Fake, senderID *string) httpidentity.CredentialBundle {
 	t.Helper()
 	var challenge protocol.LoginChallenge
@@ -155,7 +195,12 @@ func postWebhook(t *testing.T, service *harness.Service, event map[string]string
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, service.BaseURL+"/v2/webhooks/casdoor", strings.NewReader(string(payload)))
+	postWebhookJSON(t, service, string(payload), secret, want)
+}
+
+func postWebhookJSON(t *testing.T, service *harness.Service, payload, secret string, want int) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, service.BaseURL+"/v2/webhooks/casdoor", strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +221,11 @@ INSERT INTO pin_glide.identity_receiver_credentials (receiver_id, generation, to
 SELECT id, 1, $3 FROM receiver`, id, accountID, fmt.Sprintf("%x", sha256.Sum256([]byte(token)))); err != nil {
 		t.Fatal(err)
 	}
+	return dialWebhookReceiver(t, service, token)
+}
+
+func dialWebhookReceiver(t *testing.T, service *harness.Service, token string) *websocket.Conn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(service.BaseURL, "http")+"/v2/receiver/events", &websocket.DialOptions{
@@ -186,6 +236,13 @@ SELECT id, 1, $3 FROM receiver`, id, accountID, fmt.Sprintf("%x", sha256.Sum256(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = socket.CloseNow() })
+	deadline := time.Now().Add(3 * time.Second)
+	for !service.Presence.State("webhook-receiver").Online && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !service.Presence.State("webhook-receiver").Online {
+		t.Fatal("Receiver presence did not become online after upgrade")
+	}
 	return socket
 }
 

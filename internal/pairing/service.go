@@ -71,26 +71,26 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 	if err := checkClaim(session, request.SenderID, now); err != nil {
 		return Session{}, err
 	}
-	if consume == nil && session.AuthorizedSenderID != "" {
-		return session, nil
-	}
-
 	var superseded []Session
 	stale := false
 	err = s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
-		// Account status changes and Sender cleanup cancel grants under
-		// this Account lock. Recheck authority after waiting for them.
 		if err := lockActiveSenderAccount(ctx, tx, request.SenderID); err != nil {
 			return err
 		}
-		senderID, err := s.authenticator.AuthenticateTx(ctx, tx, request.ManagementCredential, string(identity.ScopeUserSession))
-		if err != nil {
-			return err
-		}
-		if senderID != request.SenderID {
-			return ErrCredentialInvalid
+		checkAuthority := func() error {
+			senderID, err := s.authenticator.AuthenticateTx(ctx, tx, request.ManagementCredential, string(identity.ScopeUserSession))
+			if err != nil {
+				return err
+			}
+			if senderID != request.SenderID {
+				return ErrCredentialInvalid
+			}
+			return nil
 		}
 		if consume != nil {
+			if err := checkAuthority(); err != nil {
+				return err
+			}
 			recovery, err := lockRecoveryTarget(ctx, tx, request.SenderID, identity.OwnerTarget{
 				DeviceID: receiverID, SessionID: request.SessionID,
 			})
@@ -136,13 +136,27 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 			}
 		}
 		// The session may have closed or expired while the claim waited.
-		session, err := lockedSessionByID(ctx, tx, request.SessionID)
+		session, err = lockedSessionByID(ctx, tx, request.SessionID)
 		if err != nil {
 			return err
 		}
-		now = time.Now().UTC()
-		if err := checkClaim(session, request.SenderID, now); err != nil || session.AuthorizedSenderID != "" {
+		// Logout takes the same Sender lock. Take it after the Receiver and
+		// session locks, then recheck authority before claiming or reserving.
+		if err := lockSender(ctx, tx, request.SenderID); err != nil {
 			return err
+		}
+		if err := s.authenticator.LockSenderTx(ctx, tx, request.SenderID); err != nil {
+			return err
+		}
+		if err := checkAuthority(); err != nil {
+			return err
+		}
+		now = time.Now().UTC()
+		if err := checkClaim(session, request.SenderID, now); err != nil {
+			return err
+		}
+		if session.AuthorizedSenderID != "" {
+			return nil
 		}
 		// Registration and reservation writes can wait after the session is locked.
 		defer func() {
@@ -150,11 +164,6 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 				err = ErrSessionExpired
 			}
 		}()
-		// Lock the Sender before claimSession takes its foreign-key lock.
-		// Capacity checks also use this lock to serialize reservations.
-		if err := lockSender(ctx, tx, request.SenderID); err != nil {
-			return err
-		}
 		if err := claimSession(ctx, tx, request.SessionID, request.SenderID); err != nil {
 			return err
 		}
@@ -163,6 +172,9 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 	})
 	if err != nil {
 		return Session{}, err
+	}
+	if consume == nil && session.AuthorizedSenderID != "" {
+		return session, nil
 	}
 	// The committed closures must reach WSS even if the HTTP request ends.
 	for _, closed := range superseded {

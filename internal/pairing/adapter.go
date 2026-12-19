@@ -30,6 +30,11 @@ type senderMutations struct {
 	accounts *identity.Service
 }
 
+func (m senderMutations) OwnedDeviceIsSender(ctx context.Context, accountID, deviceID string) (bool, error) {
+	sender, err := m.accounts.OwnedDeviceIsSender(ctx, accountID, deviceID)
+	return sender, senderOutcome(err)
+}
+
 // SwitchAccount revokes one Sender's credential family inside the caller's
 // transaction against the presented management credential.
 func (m senderMutations) SwitchAccount(ctx context.Context, tx *sql.Tx, senderID, managementCredential string, now time.Time) error {
@@ -62,6 +67,10 @@ func (a senderAuthenticator) AuthenticateTx(ctx context.Context, tx *sql.Tx, raw
 		return "", credentialOutcome(err)
 	}
 	return senderID, nil
+}
+
+func (a senderAuthenticator) LockSenderTx(ctx context.Context, tx *sql.Tx, senderID string) error {
+	return credentialOutcome(a.accounts.LockSenderTx(ctx, tx, senderID))
 }
 
 // credentialOutcome restates the identity service's credential results in the

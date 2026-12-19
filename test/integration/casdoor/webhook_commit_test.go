@@ -4,8 +4,10 @@ package casdoor_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -13,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
+	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
@@ -105,6 +109,121 @@ func expireWebhookReceipt(t *testing.T, pool *sql.DB) {
 	}
 }
 
+func TestNonWebhookInactivityResolvesUncertainCommit(t *testing.T) {
+	for _, test := range []struct {
+		name, fault string
+		login       bool
+		status      int
+	}{
+		{"profile lost commit reply", "commit", false, http.StatusUnauthorized},
+		{"profile retries unresolved commit", "commit-and-probe", false, http.StatusServiceUnavailable},
+		{"profile rollback", "rollback", false, http.StatusServiceUnavailable},
+		{"login lost commit reply", "commit", true, http.StatusUnauthorized},
+		{"login unavailable probe", "commit-and-probe", true, http.StatusServiceUnavailable},
+		{"login unresolved rollback", "rollback-and-probe", true, http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			postgres := harness.StartPostgres(t)
+			postgres.ApplySchema(t, "pin_glide")
+			fake := fakecasdoor.New(t)
+			var deps api.Dependencies
+			fake.Configure(t, &deps)
+			connector := &faultyCommitConnector{}
+			service := harness.StartServiceWithDatabaseConnector(t, postgres.DSN, deps, func(base driver.Connector) driver.Connector {
+				connector.Connector = base
+				return connector
+			})
+			pool, err := sql.Open("pgx", postgres.DSN)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = pool.Close() }()
+			sender := webhookLogin(t, service, fake, nil)
+			socket := connectWebhookReceiver(t, service, pool, sender.AccountID)
+			if _, err := pool.ExecContext(t.Context(), `
+INSERT INTO pin_glide.pairing_pairings (id, sender_id, receiver_id, state)
+VALUES ('webhook-pairing', $1, 'webhook-receiver', 'active')`, sender.SenderID); err != nil {
+				t.Fatal(err)
+			}
+			fake.StatusFault.Store("disabled")
+			if test.login {
+				var challenge protocol.LoginChallenge
+				decode(t, postLoginInit(t, service, http.StatusOK), &challenge)
+				connector.fault.Store(&test.fault)
+				status, body := completeLogin(t, service, httpidentity.LoginCompleteRequest{
+					ContextID: challenge.ContextID, IDToken: fake.IDToken(t, fakecasdoor.Subject, challenge.Nonce, nil),
+					DeviceName: "Inactivity test Sender", SenderID: &sender.SenderID,
+				})
+				if status != test.status {
+					t.Fatalf("login returned %d, want %d: %s", status, test.status, body)
+				}
+			} else {
+				connector.fault.Store(&test.fault)
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, service.BaseURL+"/v2/self/account", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Authorization", "Bearer "+sender.UserSession.Token)
+				assertHTTPStatus(t, service, request, test.status)
+			}
+
+			committed := test.fault == "commit" || test.fault == "commit-and-probe"
+			if committed && !(!test.login && test.fault == "commit-and-probe") {
+				assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusUnauthorized)
+			} else if !committed {
+				assertWebhookAccess(t, service, sender.UserSession.Token, http.StatusOK)
+			}
+			if !test.login && test.fault == "commit-and-probe" {
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, service.BaseURL+"/v2/self/account", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Authorization", "Bearer "+sender.UserSession.Token)
+				assertHTTPStatus(t, service, request, http.StatusUnauthorized)
+				assertWebhookClose(t, socket)
+			}
+			if committed && test.status == http.StatusUnauthorized && !(!test.login && test.fault == "commit-and-probe") {
+				assertWebhookClose(t, socket)
+			}
+			fake.StatusFault.Store("")
+			restored := webhookLogin(t, service, fake, &sender.SenderID)
+			if restored.SenderID != sender.SenderID {
+				t.Fatal("inactivity lost the Sender registration")
+			}
+			var receiverState, pairingState string
+			var revoked bool
+			err = pool.QueryRowContext(t.Context(), `
+SELECT r.state, p.state, c.revoked_at IS NOT NULL
+FROM pin_glide.identity_receiver_registrations r
+JOIN pin_glide.pairing_pairings p ON p.receiver_id = r.id
+JOIN pin_glide.identity_receiver_credentials c ON c.receiver_id = r.id
+WHERE p.id = 'webhook-pairing'`).Scan(&receiverState, &pairingState, &revoked)
+			if err != nil || receiverState != "active" || pairingState != "active" || revoked != committed {
+				t.Fatalf("Receiver state = %q, Pairing state = %q, credential revoked = %t, error = %v", receiverState, pairingState, revoked, err)
+			}
+			if committed && test.status == http.StatusServiceUnavailable && test.fault != "commit-and-probe" {
+				assertWebhookClose(t, socket)
+			}
+			if online := service.Presence.State("webhook-receiver").Online; online == committed {
+				t.Fatalf("Receiver online after Sender restoration = %t, want %t", online, !committed)
+			}
+			if test.fault == "commit-and-probe" {
+				const successor = "synthetic-successor-receiver-credential"
+				if _, err := pool.ExecContext(t.Context(), `
+INSERT INTO pin_glide.identity_receiver_credentials (receiver_id, generation, token_digest)
+VALUES ('webhook-receiver', 2, $1)`, fmt.Sprintf("%x", sha256.Sum256([]byte(successor)))); err != nil {
+					t.Fatal(err)
+				}
+				dialWebhookReceiver(t, service, successor)
+				postWebhook(t, service, webhookFixture(t), fakecasdoor.HookSecret, http.StatusOK)
+				if !service.Presence.State("webhook-receiver").Online {
+					t.Fatal("status reconciliation disconnected the successor")
+				}
+			}
+		})
+	}
+}
+
 // Inject errors at the database driver boundary after PostgreSQL commits or rolls back.
 type faultyCommitConnector struct {
 	driver.Connector
@@ -133,8 +252,10 @@ func (c *faultyCommitConn) BeginTx(ctx context.Context, options driver.TxOptions
 	if err != nil {
 		return nil, err
 	}
-	if fault := c.connector.fault.Swap(nil); fault != nil {
-		tx = &faultyCommitTx{Tx: tx, fault: *fault, probeError: &c.connector.probeError}
+	if !options.ReadOnly {
+		if fault := c.connector.fault.Swap(nil); fault != nil {
+			tx = &faultyCommitTx{Tx: tx, fault: *fault, probeError: &c.connector.probeError}
+		}
 	}
 	return tx, nil
 }

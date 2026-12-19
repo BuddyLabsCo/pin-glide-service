@@ -17,9 +17,9 @@ import (
 // Service implements Account mapping, Sender login and credential resolution
 // over PostgreSQL.
 type Service struct {
-	pool                 *sql.DB
-	accountStatusLocks   [64]sync.Mutex
-	webhookNotifications sync.Map
+	pool                *sql.DB
+	accountStatusLocks  [64]sync.Mutex
+	statusNotifications sync.Map
 }
 
 // NewService composes the identity service on pool.
@@ -37,6 +37,13 @@ func (s *Service) Authenticate(ctx context.Context, rawCredential string, scope 
 // AuthenticateTx rechecks Sender authority inside a caller's transaction.
 func (s *Service) AuthenticateTx(ctx context.Context, tx *sql.Tx, rawCredential string, scope Scope) (string, error) {
 	return authenticate(ctx, tx, rawCredential, scope)
+}
+
+// LockSenderTx serializes a caller with logout, renewal and other Sender
+// mutations before it rechecks credential authority.
+func (s *Service) LockSenderTx(ctx context.Context, tx *sql.Tx, senderID string) error {
+	_, err := lockSender(ctx, tx, senderID)
+	return err
 }
 
 func authenticate(ctx context.Context, db qrm.Queryable, rawCredential string, scope Scope) (string, error) {

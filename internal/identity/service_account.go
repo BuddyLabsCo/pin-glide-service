@@ -15,6 +15,9 @@ func (s *Service) OwnAccount(ctx context.Context, credential string, verifier Lo
 		}
 	}()
 
+	if err := s.resolveStatusForCredential(ctx, credential); err != nil {
+		return AccountProfile{}, err
+	}
 	account, err := s.authorizeAccountRead(ctx, credential)
 	if err != nil {
 		return AccountProfile{}, err
@@ -25,6 +28,9 @@ func (s *Service) OwnAccount(ctx context.Context, credential string, verifier Lo
 
 	unlock := s.lockAccountStatus(account.subject)
 	defer unlock()
+	if err := s.resolveStatusNotification(ctx, account.issuer, account.subject); err != nil {
+		return AccountProfile{}, err
+	}
 	// Authority can change while this request waits behind another status lookup.
 	current, err := s.authorizeAccountRead(ctx, credential)
 	if err != nil {
@@ -53,6 +59,22 @@ func (s *Service) OwnAccount(ctx context.Context, credential string, verifier Lo
 		return AccountProfile{}, ErrCredentialInvalid
 	}
 	return *live, nil
+}
+
+func (s *Service) resolveStatusForCredential(ctx context.Context, credential string) error {
+	if credential == "" {
+		return nil
+	}
+	account, err := accountForCredential(ctx, s.pool, digest(credential))
+	if errors.Is(err, ErrCredentialInvalid) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	unlock := s.lockAccountStatus(account.subject)
+	defer unlock()
+	return s.resolveStatusNotification(ctx, account.issuer, account.subject)
 }
 
 func (s *Service) authorizeAccountRead(ctx context.Context, credential string) (accountSubject, error) {

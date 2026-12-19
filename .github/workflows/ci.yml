@@ -122,11 +122,8 @@ jobs:
       - name: Test sign-in, Sender sessions, Account disablement, model authorization and retention
         run: |
           go test -tags=integration ./test/integration/casdoor ./test/integration/privacy
-          go test -tags=integration ./test/integration/identity \
-            -run '^(TestCasdoorLoginRollsBackWhenCredentialStorageFails|TestSenderLoginRejectsInvalidDeviceNames)$'
+          go test -tags=integration ./test/integration/identity
           go test -tags=integration ./test/integration/model
-          go test -tags=integration ./test/integration/identity \
-            -run '^Test(Refresh|Logout|SenderInventory|AccountSwitch|RestoredSenderRenewsDuringCasdoorOutage|OwnerProof|OwnerRevocation|RevokedSenderCannotActOnItsOwnRegistration|OwnAccount)'
 
       - name: Test cached profile removal on upgrade
         run: go test -tags=integration ./test/integration/release -run '^TestAccountProfileSchemaUpgradePreservesIdentity$'

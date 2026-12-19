@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,16 @@ type casdoorWebhookRecord struct {
 	Organization string `json:"organization" doc:"Organization of the Casdoor audit record"`
 	Action       string `json:"action" enum:"forbid-user,unforbid-user,update-user,delete-user" doc:"Account lifecycle action"`
 	Object       string `json:"object,omitempty" doc:"JSON-encoded user object carrying the stable UUID in id and the Organization in owner"`
+	ambiguous    bool
+}
+
+func (record *casdoorWebhookRecord) UnmarshalJSON(data []byte) error {
+	if casdoor.AmbiguousWebhookFields(data, "organization", "object", "name") {
+		*record = casdoorWebhookRecord{ambiguous: true}
+		return nil
+	}
+	type wireRecord casdoorWebhookRecord
+	return json.Unmarshal(data, (*wireRecord)(record))
 }
 
 type casdoorWebhookInput struct {
@@ -69,9 +80,13 @@ func RegisterCasdoorWebhook(api huma.API, service *domain.Service, source *casdo
 		}},
 	}, func(ctx context.Context, input *casdoorWebhookInput) (*struct{}, error) {
 		record := input.Body
-		issuer, subject, err := source.Identify(record.Organization, record.Object)
-		if err == nil {
-			err = service.ReconcileWebhook(ctx, issuer, record.Organization, subject, record.Name, verifier, disable)
+		err := domain.ErrWebhookUnidentifiable
+		if !record.ambiguous {
+			var issuer, subject string
+			issuer, subject, err = source.Identify(record.Organization, record.Object)
+			if err == nil {
+				err = service.ReconcileWebhook(ctx, issuer, record.Organization, subject, record.Name, verifier, disable)
+			}
 		}
 		if err != nil {
 			switch {

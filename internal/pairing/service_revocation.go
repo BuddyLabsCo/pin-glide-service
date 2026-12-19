@@ -15,6 +15,7 @@ import (
 // two facts through this seam instead of restating them: the transaction that
 // also removes the Sender's Pairings owns one commit across both.
 type SenderMutations interface {
+	OwnedDeviceIsSender(ctx context.Context, accountID, deviceID string) (bool, error)
 	// SwitchAccount revokes one Sender's credential family inside this
 	// transaction.
 	SwitchAccount(ctx context.Context, tx *sql.Tx, senderID, managementCredential string, now time.Time) error
@@ -37,7 +38,7 @@ func (s *Service) DeviceRevocation(ctx context.Context, senderID, accountID, dev
 	if s.revocations == nil {
 		return ErrStorageUnavailable
 	}
-	sender, err := ownedDeviceIsSender(ctx, s.pool, accountID, deviceID)
+	sender, err := s.revocations.OwnedDeviceIsSender(ctx, accountID, deviceID)
 	if err != nil {
 		return storageError(err)
 	}

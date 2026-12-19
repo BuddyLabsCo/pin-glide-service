@@ -3,7 +3,6 @@ package pairing
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 )
 
@@ -39,20 +38,6 @@ const removeReceiverAssociationsSQL = `
 UPDATE pin_glide.pairing_pairings
 SET state = 'removed', removed_at = $2
 WHERE receiver_id = $1 AND state IN ('active', 'pending')`
-
-func ownedDeviceIsSender(ctx context.Context, db *sql.DB, accountID, deviceID string) (bool, error) {
-	var sender bool
-	err := db.QueryRowContext(ctx, `
-SELECT true FROM pin_glide.identity_sender_registrations WHERE account_id = $1 AND id = $2
-UNION ALL
-SELECT false FROM pin_glide.identity_receiver_registrations WHERE account_id = $1 AND id = $2
-ORDER BY 1 DESC LIMIT 1`,
-		accountID, deviceID).Scan(&sender)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrSenderNotOwned
-	}
-	return sender, err
-}
 
 // lockReceiverGrants locks the grants of one Receiver that may still be
 // redeemed, so the closure that follows cannot leave a grant that would hand out
