@@ -23,10 +23,10 @@ import (
 )
 
 // logoutPath is the implemented ordinary logout operation.
-const logoutPath = "/v1/auth/logout"
+const logoutPath = "/v2/auth/logout"
 
 // logoutFixturePath is the accepted logout contract, relative to this package.
-const logoutFixturePath = "../../fixtures/contract/http/logout_v1.json"
+const logoutFixturePath = "../../fixtures/contract/http/logout_v2.json"
 
 // logoutFixture is the accepted contract of ordinary logout. Every failure
 // status lists the codes the accepted contract defines for it.
@@ -351,6 +351,15 @@ func TestLogoutSerializesWithRenewal(t *testing.T) {
 	logoutOK(t, environment, logoutFirst.UserSession.Token, "")
 	refreshFails(t, environment, logoutFirst.Refresh.Token, "operation-after-logout", 0,
 		http.StatusUnauthorized, "credential_revoked")
+}
+
+func TestLogoutRejectsConsumedRefreshCredential(t *testing.T) {
+	e := startLogin(t)
+	e.provider.Accept("code-consumed-logout", identity.Identity{AppID: "wx-app", OpenID: "consumed-logout"})
+	initial := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-consumed-logout"}`)
+	rotated := refreshOK(t, e, initial.Refresh.Token, "before-logout", 0)
+	logoutFails(t, e, "", logoutRefreshBody(initial.Refresh.Token), http.StatusUnauthorized, "credential_revoked")
+	refreshOK(t, e, rotated.Refresh.Token, "after-refused-logout", 0)
 }
 
 // A fresh login replaces the credential family of one Sender. A delayed logout

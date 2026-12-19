@@ -52,6 +52,7 @@ type generatedSmokeSQL struct {
 	SecondAccountID     string   `json:"secondAccountId"`
 	ScopeSenderID       string   `json:"scopeSenderId"`
 	ScopeParentDigest   string   `json:"scopeParentDigest"`
+	SuccessorDigest     string   `json:"scopeSuccessorDigest"`
 	RefreshLifetime     string   `json:"refreshLifetime"`
 	PermanentSenderID   string   `json:"permanentSenderId"`
 	SupersededSenderID  string   `json:"supersededSenderId"`
@@ -79,11 +80,6 @@ func TestFixtureSQLBootstrapsAndCleansRunOwnedRows(t *testing.T) {
 		  AND token_digest ~ '^[0-9a-f]{64}$'`)
 
 	unaffectedBefore := stateFingerprint(t, pool, sql.ScopeSenderID, sql.SupersededSenderID, sql.PermanentSenderID)
-	execSQL(t, pool, `
-INSERT INTO pin_glide.identity_refresh_operations
-    (sender_id, operation_id, attempt, parent_digest, expires_at, committed_at)
-VALUES ($1, 'integration-operation', 0, $2, now() + $3::interval, now())`,
-		sql.ScopeSenderID, sql.ScopeParentDigest, sql.RefreshLifetime)
 	execSQL(t, pool, sql.ExpireAccess)
 	assertCount(t, pool, 2, `SELECT count(*) FROM pin_glide.identity_credentials
 		WHERE sender_id = $1
@@ -98,11 +94,21 @@ VALUES ($1, 'integration-operation', 0, $2, now() + $3::interval, now())`,
 		WHERE sender_id = $1
 		  AND scope = 'refresh'
 		  AND expires_at <= now()`, sql.ScopeSenderID)
+	execSQL(t, pool, `
+INSERT INTO pin_glide.identity_refresh_operations
+    (sender_id, operation_id, attempt, parent_digest, expires_at, committed_at)
+VALUES ($1, 'integration-operation', 0, $2, now() + $3::interval, now())`,
+		sql.ScopeSenderID, sql.ScopeParentDigest, sql.RefreshLifetime)
+	execSQL(t, pool, `
+INSERT INTO pin_glide.identity_credentials (sender_id, family_id, scope, token_digest, issued_at, expires_at)
+SELECT sender_id, family_id, 'refresh', $2, now(), now() + $3::interval
+FROM pin_glide.identity_credentials WHERE token_digest = $1`, sql.ScopeParentDigest, sql.SuccessorDigest, sql.RefreshLifetime)
 	execSQL(t, pool, sql.AgeOperation)
-	assertCount(t, pool, 1, `SELECT count(*) FROM pin_glide.identity_refresh_operations
-		WHERE sender_id = $1
-		  AND operation_id = 'integration-operation'
-		  AND committed_at <= now() - interval '30 seconds'`, sql.ScopeSenderID)
+	assertCount(t, pool, 1, `SELECT count(*) FROM pin_glide.identity_refresh_operations AS operation
+		JOIN pin_glide.identity_credentials AS successor ON successor.sender_id = operation.sender_id
+		  AND successor.issued_at = operation.committed_at
+		WHERE operation.operation_id = 'integration-operation' AND operation.committed_at <= now() - interval '30 seconds'
+		  AND successor.token_digest = $1 AND successor.expires_at - successor.issued_at = $2::interval`, sql.SuccessorDigest, sql.RefreshLifetime)
 	execSQL(t, pool, sql.ExpireParent)
 	assertCount(t, pool, 1, `SELECT count(*) FROM pin_glide.identity_credentials AS credential
 		JOIN pin_glide.identity_refresh_operations AS operation
@@ -237,6 +243,7 @@ const retention = {
   liveGuardDigest: 'e'.repeat(64),
 };
 const scope = plan.senders.find(sender => sender.id.endsWith('-scope'));
+const scopeSuccessorDigest = 'c'.repeat(64);
 const permanent = plan.senders.find(sender => sender.id.endsWith('-permanent'));
 const superseded = plan.senders.find(sender => sender.id.endsWith('-superseded'));
 const retentionJob = database.cronJobs.get(database.retentionJobName);
@@ -252,7 +259,7 @@ process.stdout.write(JSON.stringify({
     'smoke-integration-owned-writer'),
   expireAccess: credentialFixtures.renderExpireAccessSQL(plan, 'scope'),
   expireRefresh: credentialFixtures.renderExpireRefreshSQL(plan, 'scope'),
-  ageOperation: credentialFixtures.renderAgeRefreshOperationSQL(plan, 'scope', 'integration-operation'),
+  ageOperation: credentialFixtures.renderAgeRefreshOperationSQL(plan, 'scope', 'integration-operation', scopeSuccessorDigest),
   expireParent: credentialFixtures.renderExpireRefreshParentSQL(plan, 'scope', 'integration-operation'),
   revokeRegistration: credentialFixtures.renderRevokeSenderRegistrationSQL(plan, 'permanent'),
   supersedeFamily: credentialFixtures.renderSupersedeFamilySQL(plan, 'superseded'),
@@ -296,6 +303,7 @@ process.stdout.write(JSON.stringify({
   secondAccountId: plan.accounts[1].id,
   scopeSenderId: scope.id,
   scopeParentDigest: scope.credentials.find(credential => credential.scope === 'refresh').digest,
+  scopeSuccessorDigest,
   refreshLifetime: fixtures.credentialLifetimeInterval('refresh'),
   permanentSenderId: permanent.id,
   supersededSenderId: superseded.id,

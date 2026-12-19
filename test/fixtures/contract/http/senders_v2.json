@@ -1,6 +1,6 @@
 {
   "operationId": "GetSelfSenders",
-  "path": "/v1/self/senders",
+  "path": "/v2/self/senders",
   "method": "get",
   "success": {
     "schema": "SenderList",

@@ -122,10 +122,11 @@ func registerAuthorize(api huma.API, handlers Handlers) {
 		}
 
 		session, err := handlers.Sessions.Authorize(ctx, domain.AuthorizeRequest{
-			SessionID: input.ID,
-			SenderID:  senderID,
-			Alias:     input.Body.Alias,
-			Proof:     proof,
+			SessionID:            input.ID,
+			SenderID:             senderID,
+			ManagementCredential: bearerCredential(ctx),
+			Alias:                input.Body.Alias,
+			Proof:                proof,
 		}, time.Now().UTC())
 		if err != nil {
 			return nil, err

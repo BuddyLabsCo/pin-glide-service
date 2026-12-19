@@ -37,7 +37,7 @@ func TestSenderLoginRejectsInvalidDeviceNames(t *testing.T) {
 
 func (e *loginEnvironment) senderInventory(t *testing.T, token string) (int, map[string]any) {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, e.service.BaseURL+"/v1/self/senders?accountId=ignored", nil)
+	request, err := http.NewRequest(http.MethodGet, e.service.BaseURL+"/v2/self/senders?accountId=ignored", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

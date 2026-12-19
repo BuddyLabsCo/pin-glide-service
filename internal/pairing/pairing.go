@@ -4,6 +4,7 @@ package pairing
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -149,10 +150,11 @@ type CreateRequest struct {
 // owning Sender's own label when it is non-empty; a recovery claim also
 // carries fresh owner verification from one identity provider.
 type AuthorizeRequest struct {
-	SessionID string
-	SenderID  string
-	Alias     string
-	Proof     identity.Proof
+	SessionID            string
+	SenderID             string
+	ManagementCredential string
+	Alias                string
+	Proof                identity.Proof
 }
 
 // KeyConfirmation is one client's authenticated report that it saved the
@@ -328,6 +330,7 @@ type Provider interface {
 // family it authorizes instead of restating them.
 type Authenticator interface {
 	Authenticate(ctx context.Context, rawCredential string, scope string) (string, error)
+	AuthenticateTx(ctx context.Context, tx *sql.Tx, rawCredential string, scope string) (string, error)
 }
 
 // DeliveryNotifier reports the committed effects the Receiver's live delivery

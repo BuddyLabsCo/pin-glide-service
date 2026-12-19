@@ -149,7 +149,7 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refreshStatus, refreshBody := e.post(t, "/v1/auth/refresh", string(refresh), "")
+	refreshStatus, refreshBody := e.post(t, "/v2/auth/refresh", string(refresh), "")
 	if refreshStatus != http.StatusUnauthorized {
 		t.Fatalf("refresh with disabled Account's original F returned %d, want 401", refreshStatus)
 	}
@@ -179,5 +179,63 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	status, associations, _ := e.listOwnReceivers(t, restored.UserSession.Token)
 	if status != http.StatusOK || !slices.ContainsFunc(associations, func(item associationView) bool { return item.PairingID == active.PairingID }) {
 		t.Fatal("disablement changed the established Pairing")
+	}
+}
+
+func TestRestoredSenderRenewsDuringCasdoorOutage(t *testing.T) {
+	e := start(t)
+	const openID = "restored-sender"
+	sender := e.sender(t, "owner", openID)
+	pairing, _ := e.paired(t, sender, "Retained Receiver")
+
+	refresh := func(token, operationID string, attempt int) (int, []byte) {
+		t.Helper()
+		body, err := json.Marshal(httpidentity.RefreshRequest{
+			RefreshToken: token, OperationID: operationID, Attempt: attempt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.post(t, "/v2/auth/refresh", string(body), "")
+	}
+	if status, _ := refresh(sender.Refresh.Token, "before-logout", 0); status != http.StatusOK {
+		t.Fatalf("refresh before logout returned %d", status)
+	}
+	if status, _ := e.post(t, "/v2/auth/logout", "", sender.UserSession.Token); status != http.StatusNoContent {
+		t.Fatalf("logout returned %d", status)
+	}
+
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &sender.SenderID)
+	e.casdoor.StatusFault.Store("unavailable")
+	if status, _ := e.post(t, harness.LoginPath, proof, ""); status != http.StatusServiceUnavailable {
+		t.Fatalf("restoration during Casdoor outage returned %d, want 503", status)
+	}
+	e.casdoor.StatusFault.Store("")
+	status, response := e.post(t, harness.LoginPath, proof, "")
+	var restored bundle
+	if err := json.Unmarshal(response, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusOK || restored.AccountID != sender.AccountID || restored.SenderID != sender.SenderID {
+		t.Fatal("sign-in did not restore the logged-out Sender")
+	}
+
+	e.casdoor.StatusFault.Store("unavailable")
+	status, response = refresh(sender.Refresh.Token, "before-logout", 1)
+	if status != http.StatusUnauthorized || decodeProblem(t, response).Code != "credential_revoked" {
+		t.Fatalf("delayed refresh from the prior family returned %d, want 401 credential_revoked", status)
+	}
+	status, response = refresh(restored.Refresh.Token, "after-restore", 0)
+	var renewed bundle
+	if err := json.Unmarshal(response, &renewed); err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusOK || renewed.SenderID != sender.SenderID || renewed.Refresh.Token == restored.Refresh.Token {
+		t.Fatalf("refresh during Casdoor outage returned %d without rotating the restored Sender's bundle", status)
+	}
+	status, associations, _ := e.listOwnReceivers(t, renewed.UserSession.Token)
+	if status != http.StatusOK || len(associations) != 1 || associations[0].PairingID != pairing.PairingID {
+		t.Fatal("the renewed Sender lost its Pairing")
 	}
 }

@@ -353,6 +353,10 @@ test('published release checks accept test-harness commits on a clean worktree w
     if (command === 'gh' && args[0] === 'release' && args[1] === 'list') {
       return { stdout: JSON.stringify([{ tagName: 'v0.1.5', isDraft: false, isPrerelease: false }]), stderr: '' };
     }
+    if (command === 'gh' && args[0] === 'release' && args[1] === 'download') {
+      assert.equal(args[2], 'v0.1.6');
+      return { stdout: 'paths:\n  /v1/auth/refresh:\n    post: {}\n  /v1/auth/logout:\n    post: {}\n' };
+    }
     if (command === 'gh' && args[0] === 'release') {
       return {
         stdout: JSON.stringify({
@@ -376,5 +380,9 @@ test('published release checks accept test-harness commits on a clean worktree w
   assert.equal(validated.checkedOutCommit, head);
   assert.equal(validated.tag, 'v0.1.6');
   assert.equal(validated.upgradeOrigin, '0.1.5');
+  assert.deepEqual(validated.authPaths, {
+    refresh: '/v1/auth/refresh',
+    logout: '/v1/auth/logout',
+  });
   assert(calls.some(call => call[0] === 'git' && call[1] === 'status'));
 });

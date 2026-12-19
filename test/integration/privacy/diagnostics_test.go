@@ -335,7 +335,7 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 
 	// A credential the service rejects exercises the same surface with the
 	// bearer value the caller supplied.
-	status, credentialPayload := environment.request(t, http.MethodPost, "/v1/auth/logout",
+	status, credentialPayload := environment.request(t, http.MethodPost, "/v2/auth/logout",
 		`{}`, refreshCanary)
 	if status != http.StatusUnauthorized {
 		t.Fatalf("rejected credential status = %d: %s", status, credentialPayload)

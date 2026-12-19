@@ -249,6 +249,26 @@ func tokenConsumed(ctx context.Context, tx *sql.Tx, parentDigest string) (bool, 
 	return true, nil
 }
 
+// Refresh credentials receive increasing IDs under the Sender lock. Include
+// retired rows so a discarded successor cannot make an older token current.
+func latestRefreshTokens(ctx context.Context, tx *sql.Tx, credential model.IdentityCredentials) ([]model.IdentityCredentials, error) {
+	credentials := table.IdentityCredentials
+	var tokens []model.IdentityCredentials
+	err := credentials.SELECT(credentials.AllColumns).
+		FROM(credentials).
+		WHERE(credentials.SenderID.EQ(postgres.String(credential.SenderID)).
+			AND(credentials.FamilyID.EQ(postgres.String(credential.FamilyID))).
+			AND(credentials.Scope.EQ(postgres.NewEnumValue(string(ScopeRefresh))))).
+		ORDER_BY(credentials.ID.DESC()).
+		LIMIT(2).
+		QueryContext(ctx, tx, &tokens)
+	return tokens, err
+}
+
+func retireRefreshToken(ctx context.Context, tx *sql.Tx, id int64, now time.Time) error {
+	return revokeCredentials(ctx, tx, table.IdentityCredentials.ID.EQ(postgres.Int(id)), now)
+}
+
 // The operation record is one row per operation holding its highest committed
 // attempt. No Jet builder expresses the conflict update, and the row is written
 // under the Sender's lock, so a recorded operation is updated rather than

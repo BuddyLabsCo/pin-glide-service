@@ -33,7 +33,7 @@ const (
 	// credentialsPath is the implemented model credential operation.
 	credentialsPath = "/v1/model/credentials"
 	// logoutPath ends one Sender's access without closing its registration.
-	logoutPath = "/v1/auth/logout"
+	logoutPath = "/v2/auth/logout"
 	// fixturePath is the accepted model credential contract, relative to this
 	// package.
 	fixturePath = "../../fixtures/contract/http/model_credential_refusal_v1.json"

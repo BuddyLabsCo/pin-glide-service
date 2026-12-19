@@ -81,6 +81,14 @@ func (a senderAuthenticator) Authenticate(ctx context.Context, rawCredential, sc
 	return senderID, nil
 }
 
+func (a senderAuthenticator) AuthenticateTx(ctx context.Context, tx *sql.Tx, rawCredential, scope string) (string, error) {
+	senderID, err := a.accounts.AuthenticateTx(ctx, tx, rawCredential, identity.Scope(scope))
+	if err != nil {
+		return "", credentialOutcome(err)
+	}
+	return senderID, nil
+}
+
 // credentialOutcome restates the identity service's credential results in the
 // pairing domain's own vocabulary, so its transports map one set of causes
 // rather than two.

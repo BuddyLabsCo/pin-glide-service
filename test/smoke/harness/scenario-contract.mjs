@@ -5,6 +5,19 @@ const openAPI = 'generated/protocol/openapi.yaml';
 const asyncAPI = 'generated/protocol/asyncapi.yaml';
 const openapiText = readFileSync(new URL('../../../generated/protocol/openapi.yaml', import.meta.url), 'utf8');
 const asyncapiText = readFileSync(new URL('../../../generated/protocol/asyncapi.yaml', import.meta.url), 'utf8');
+
+export function authPathsFromOpenAPI(document) {
+  const paths = {};
+  for (const [, path, operation] of document.matchAll(/^  (\/v\d+\/auth\/(refresh|logout)):\r?$/gm)) {
+    if (paths[operation]) throw new Error('OpenAPI publishes multiple Sender auth versions');
+    paths[operation] = path;
+  }
+  if (!paths.refresh || !paths.logout) throw new Error('OpenAPI is missing Sender refresh or logout');
+  return paths;
+}
+
+export const localAuthPaths = authPathsFromOpenAPI(openapiText);
+
 const digests = {
   openapi: createHash('sha256').update(openapiText).digest('hex'),
   asyncapi: createHash('sha256').update(asyncapiText).digest('hex'),

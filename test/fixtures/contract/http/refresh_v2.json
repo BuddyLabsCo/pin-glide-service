@@ -1,6 +1,6 @@
 {
   "operationId": "PostAuthRefresh",
-  "path": "/v1/auth/refresh",
+  "path": "/v2/auth/refresh",
   "method": "post",
   "request": {
     "schema": "RefreshRequest",

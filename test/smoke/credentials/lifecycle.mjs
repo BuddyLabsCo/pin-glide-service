@@ -36,7 +36,7 @@ async function scopeAndExpiry(session) {
     await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: initial.user_session.token,
           operationId: session.newOperationID('scope-management-refresh'),
@@ -49,7 +49,7 @@ async function scopeAndExpiry(session) {
     await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: initial.uploader.token,
           operationId: session.newOperationID('scope-uploader-refresh'),
@@ -103,7 +103,7 @@ async function scopeAndExpiry(session) {
   const expiredRefresh = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v1/auth/refresh',
+      path: session.authPaths.refresh,
       body: {
         refreshToken: renewed.refresh.token,
         operationId: session.newOperationID('scope-expired-refresh'),
@@ -139,7 +139,7 @@ export async function ordinaryLogout(session) {
   const conflicting = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v1/auth/logout',
+      path: session.authPaths.logout,
       token: initial.user_session.token,
       body: { refreshToken: initial.refresh.token },
     },
@@ -147,19 +147,19 @@ export async function ordinaryLogout(session) {
     'validation_failed',
   );
   const missing = await session.expectProblem(
-    { method: 'POST', path: '/v1/auth/logout' },
+    { method: 'POST', path: session.authPaths.logout },
     401,
     'credential_missing',
   );
   const wrongBearerScope = await session.expectProblem(
-    { method: 'POST', path: '/v1/auth/logout', token: initial.refresh.token },
+    { method: 'POST', path: session.authPaths.logout, token: initial.refresh.token },
     401,
     'credential_invalid',
   );
   const wrongBodyScope = await session.expectProblem(
     {
       method: 'POST',
-      path: '/v1/auth/logout',
+      path: session.authPaths.logout,
       body: { refreshToken: initial.uploader.token },
     },
     401,
@@ -175,7 +175,7 @@ export async function ordinaryLogout(session) {
   );
   const loggedOut = await session.request({
     method: 'POST',
-    path: '/v1/auth/logout',
+    path: session.authPaths.logout,
     body: { refreshToken: initial.refresh.token },
   });
   if (loggedOut.status !== 204) throw new Error(`Logout returned ${loggedOut.status}`);
@@ -195,7 +195,7 @@ export async function ordinaryLogout(session) {
     refresh: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: initial.refresh.token,
           operationId: session.newOperationID('logout-revoked-refresh'),
@@ -240,7 +240,7 @@ export async function accountSwitch(session) {
     missingManagement: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/logout',
+        path: session.authPaths.logout,
         body: {
           mode: 'switch_account',
           refreshToken: switchedCredentials.refresh.token,
@@ -252,7 +252,7 @@ export async function accountSwitch(session) {
     uploader: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/logout',
+        path: session.authPaths.logout,
         token: switchedCredentials.uploader.token,
         body: { mode: 'switch_account' },
       },
@@ -262,7 +262,7 @@ export async function accountSwitch(session) {
     refresh: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/logout',
+        path: session.authPaths.logout,
         token: switchedCredentials.refresh.token,
         body: { mode: 'switch_account' },
       },
@@ -285,7 +285,7 @@ export async function accountSwitch(session) {
   }
   const switched = await session.request({
     method: 'POST',
-    path: '/v1/auth/logout',
+    path: session.authPaths.logout,
     token: switchedCredentials.user_session.token,
     body: { mode: 'switch_account' },
   });
@@ -308,7 +308,7 @@ export async function accountSwitch(session) {
     refresh: await session.expectProblem(
       {
         method: 'POST',
-        path: '/v1/auth/refresh',
+        path: session.authPaths.refresh,
         body: {
           refreshToken: switchedCredentials.refresh.token,
           operationId: session.newOperationID('switched-refresh'),
