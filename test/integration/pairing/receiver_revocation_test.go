@@ -270,120 +270,118 @@ func TestReceiverRevocationInvalidatesEveryOutstandingGrant(t *testing.T) {
 	receiverRejected(t, environment, recoveredToken.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 }
 
-// A closure and a generation change are decided by commit order, never by
-// request order: a redemption that commits first hands out a credential the
-// closure revokes with its generation, a redemption that loses is refused on
-// the session the closure canceled before it can issue anything, and a delivery
-// upgrade that commits after the closure is ended instead of left holding the
-// connection the closed registration used to own.
 func TestReceiverRevocationSerializesWithRedemptionAndUpgrade(t *testing.T) {
-	environment := start(t)
-	owner := environment.sender(t, "code-revoke-race", "openid-revoke-race")
+	e := start(t)
+	const openID = "openid-revoke-race"
+	owner := e.sender(t, "", openID)
+	credential := owner.UserSession.Token
+	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
 
-	// A grant that is one redemption away from issuing races the closure that
-	// would cancel it.
-	redeeming, redeemingToken := environment.readySession(t, owner)
-	type redemption struct {
-		status int
-		issued issuedCredential
-		body   []byte
-	}
-	redeemed := make(chan redemption, 1)
-	go func() {
-		status, issued, payload := environment.redeem(t, redeeming.SessionID, redeemingToken, "op-revoke-race", 0)
-		redeemed <- redemption{status: status, issued: issued, body: payload}
-	}()
-	environment.revokeDeviceOK(t, redeeming.ReceiverID, owner.UserSession.Token,
-		"openid-revoke-race")
-	race := <-redeemed
-	switch race.status {
-	case http.StatusOK:
-		// The redemption won, so the credential it handed out belongs to the
-		// generation the closure revoked.
-		receiverRejected(t, environment, race.issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	case http.StatusGone:
-		if code := decodeProblem(t, race.body).Code; code != "pairing_session_closed" {
-			t.Errorf("losing redemption code = %q, want pairing_session_closed", code)
+	raceRedemption := func(t *testing.T, session sessionView, grant string, redeemFirst bool) {
+		t.Helper()
+		receiverID := session.ReceiverID
+		proof := harness.OwnerProof(t, e.service, e.casdoor, credential, receiverID, subject, nil)
+		revokePath := "/v2/devices/" + receiverID + "/revoke"
+		redeemPath := "/v2/pairing-sessions/" + session.SessionID + "/receiver-token"
+		const redeemBody = `{"operationId":"racing-revocation","attempt":0}`
+
+		// Queue both requests on the Receiver lock in the chosen commit order.
+		tx := e.lockPairingWork(t, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, receiverID)
+		var revoked, redeemed <-chan blockedResponse
+		if redeemFirst {
+			redeemed = e.postWhileLocked(t, tx, redeemPath, redeemBody, grant)
+			revoked = e.postAsync(t.Context(), revokePath, proof, credential)
+		} else {
+			revoked = e.postWhileLocked(t, tx, revokePath, proof, credential)
+			redeemed = e.postAsync(t.Context(), redeemPath, redeemBody, grant)
 		}
-	default:
-		t.Errorf("racing redemption = %d, want 200 or 410: %s", race.status, race.body)
-	}
-	if state := environment.sessionState(t, redeeming.SessionID); state != "canceled" {
-		t.Errorf("the raced grant's session state = %q, want canceled", state)
-	}
-	if authorized, _ := environment.currentCredential(t, redeeming.ReceiverID); authorized != 0 {
-		t.Errorf("the raced Receiver holds %d current credentials, want none", authorized)
-	}
-
-	// The same closure races the recovery that would replace an existing
-	// credential: whichever commits first, the replacement the closure did not
-	// take with the registration is refused for the same reason.
-	recovered, recoveredIssued := environment.paired(t, owner, "Recovered")
-	recovery, restricted := environment.approvedRecovery(t, owner, recovered.ReceiverID,
-		"code-revoke-race-approval", "openid-revoke-race", recovered.PairingID)
-	replaced := make(chan redemption, 1)
-	go func() {
-		status, issued, payload := environment.redeem(t, recovery.SessionID, restricted, "op-revoke-race-recovery", 0)
-		replaced <- redemption{status: status, issued: issued, body: payload}
-	}()
-	environment.revokeDeviceOK(t, recovered.ReceiverID, owner.UserSession.Token,
-		"openid-revoke-race")
-	race = <-replaced
-	switch race.status {
-	case http.StatusOK:
-		receiverRejected(t, environment, race.issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	case http.StatusGone:
-		if code := decodeProblem(t, race.body).Code; code != "pairing_session_closed" {
-			t.Errorf("losing recovery redemption code = %q, want pairing_session_closed", code)
+		e.waitForBlocked(t, backendPID(t, tx), 2)
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
 		}
-	default:
-		t.Errorf("racing recovery redemption = %d, want 200 or 410: %s", race.status, race.body)
-	}
-	if state := environment.sessionState(t, recovery.SessionID); state != "canceled" {
-		t.Errorf("the raced recovery's session state = %q, want canceled", state)
-	}
-	if authorized, _ := environment.currentCredential(t, recovered.ReceiverID); authorized != 0 {
-		t.Errorf("the raced Receiver holds %d current credentials, want none", authorized)
-	}
-	receiverRejected(t, environment, recoveredIssued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-
-	// The closure also races the final 101 commit of a credential it is about
-	// to revoke, which is the same boundary an upgrade takes.
-	association, issued := environment.paired(t, owner, "Phone")
-	type upgrade struct {
-		socket *websocket.Conn
-		status int
-		body   []byte
-	}
-	upgraded := make(chan upgrade, 1)
-	go func() {
-		socket, response, err := dialReceiver(t, environment, issued.ReceiverToken)
-		result := upgrade{socket: socket}
-		if err != nil && response != nil {
-			result.status = response.StatusCode
-			if response.Body != nil {
-				result.body, _ = io.ReadAll(response.Body)
-				_ = response.Body.Close()
+		requireResponse(t, "racing revocation", <-revoked, http.StatusNoContent, "")
+		result := <-redeemed
+		if redeemFirst {
+			requireResponse(t, "racing redemption", result, http.StatusOK, "")
+			var issued issuedCredential
+			if err := json.Unmarshal(result.body, &issued); err != nil || issued.ReceiverToken == "" {
+				t.Fatalf("redemption did not return a credential: %v", err)
 			}
+			receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+		} else {
+			requireResponse(t, "racing recovery redemption", result, http.StatusGone, "pairing_session_closed")
 		}
-		upgraded <- result
-	}()
-	environment.revokeDeviceOK(t, association.ReceiverID, owner.UserSession.Token,
-		"openid-revoke-race")
-	if committed := <-upgraded; committed.socket != nil {
-		// The upgrade committed before the closure, so the service ends the
-		// connection the revoked registration was holding.
-		requireClose(t, committed.socket, websocket.StatusPolicyViolation)
-	} else {
-		if committed.status != http.StatusUnauthorized {
-			t.Errorf("an upgrade racing the closure = %d, want 401: %s", committed.status, committed.body)
+		if state := e.sessionState(t, session.SessionID); state != "canceled" {
+			t.Errorf("raced grant state = %q, want canceled", state)
 		}
-		if code := decodeProblem(t, committed.body).Code; code != "credential_invalid" {
-			t.Errorf("an upgrade racing the closure = %q, want credential_invalid", code)
+		if authorized, _ := e.currentCredential(t, receiverID); authorized != 0 {
+			t.Errorf("raced Receiver has %d current credentials, want none", authorized)
 		}
 	}
-	receiverRejected(t, environment, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	if state := environment.associationOf(t, association.PairingID).state; state != "removed" {
-		t.Errorf("the raced Receiver's association state = %q, want removed", state)
-	}
+
+	t.Run("redemption commits first", func(t *testing.T) {
+		session, grant := e.readySession(t, owner)
+		raceRedemption(t, session, grant, true)
+	})
+
+	t.Run("revocation precedes recovery redemption", func(t *testing.T) {
+		recovered, issued := e.paired(t, owner, "Recovered")
+		recovery, grant := e.approvedRecovery(t, owner, recovered.ReceiverID,
+			"code-revoke-race-approval", openID, recovered.PairingID)
+		raceRedemption(t, recovery, grant, false)
+		receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+	})
+
+	t.Run("revocation precedes upgrade confirmation", func(t *testing.T) {
+		association, issued := e.paired(t, owner, "Phone")
+		receiverID := association.ReceiverID
+		proof := harness.OwnerProof(t, e.service, e.casdoor, credential, receiverID, subject, nil)
+
+		// Pause admission while it holds the Receiver lock, then pause revocation
+		// on its last Pairing write while the admitted upgrade tries to confirm.
+		possession := e.lockPairingWork(t, `SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, association.SessionID)
+		pairing := e.lockPairingWork(t, `SELECT id FROM pin_glide.pairing_pairings WHERE id = $1 FOR UPDATE`, association.PairingID)
+		upgraded := make(chan blockedResponse, 1)
+		ctx := t.Context()
+		go func() {
+			socket, response, err := dialDelivery(ctx, e.service, issued.ReceiverToken)
+			if socket != nil {
+				_ = socket.CloseNow()
+			}
+			result := blockedResponse{err: err}
+			if response != nil {
+				result.status = response.StatusCode
+				if response.Body != nil {
+					result.body, result.err = io.ReadAll(response.Body)
+					_ = response.Body.Close()
+				}
+			}
+			upgraded <- result
+		}()
+		admitting := e.waitForBlocked(t, backendPID(t, possession), 1)
+		revoked := e.postAsync(ctx, "/v2/devices/"+receiverID+"/revoke", proof, credential)
+		revoking := e.waitForBlocked(t, admitting, 1)
+		if err := possession.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if pid := e.waitForBlocked(t, backendPID(t, pairing), 1); pid != revoking {
+			t.Fatalf("Pairing removal waited in backend %d, want revocation backend %d", pid, revoking)
+		}
+		e.waitForBlocked(t, revoking, 1)
+		if e.service.Presence.State(receiverID).Online {
+			t.Fatal("pending upgrade published Receiver presence")
+		}
+		if err := pairing.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		requireResponse(t, "racing revocation", <-revoked, http.StatusNoContent, "")
+		requireResponse(t, "pending upgrade", <-upgraded, http.StatusUnauthorized, "credential_invalid")
+		receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+		if e.service.Presence.State(receiverID).Online {
+			t.Error("refused upgrade left the Receiver online")
+		}
+		if state := e.associationOf(t, association.PairingID).state; state != "removed" {
+			t.Errorf("raced Pairing state = %q, want removed", state)
+		}
+	})
 }

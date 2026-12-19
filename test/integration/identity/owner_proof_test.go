@@ -4,7 +4,6 @@ package identity_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -78,8 +77,7 @@ func TestOwnerRevocationRequiresFreshSignedAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"contextId":%q,"idToken":%q}`, login.ContextID,
-		e.casdoor.IDToken(t, subject, login.Nonce, map[string]any{"auth_time": time.Now().Unix()}))
+	body := harness.OwnerProofForChallenge(t, e.casdoor, login, subject, nil)
 	revokeFails(t, e, target.SenderID, actor.UserSession.Token, body, http.StatusUnauthorized, "credential_invalid")
 	authorizes(t, e, target.UserSession.Token, identity.ScopeUserSession)
 
