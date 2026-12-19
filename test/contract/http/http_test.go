@@ -224,18 +224,18 @@ func TestPublishedHTTPDescriptionDefinesLoginCompletion(t *testing.T) {
 
 // The published description must keep describing exactly the accepted renewal
 // contract: the documented request fields, success payload, credential payload
-// and every failure status a released v1 client handles.
+// and every failure status a client handles.
 func TestPublishedHTTPDescriptionKeepsTheRefreshContract(t *testing.T) {
-	fixture := readFixture[refreshFixture](t, "refresh_v1.json")
+	fixture := readFixture[refreshFixture](t, "refresh_v2.json")
 	publishedErrors := assertOperationContract(t, published(t), fixture.operationContract)
 	assertFailureStatuses(t, publishedErrors, fixtureStatuses(fixture.Errors))
 }
 
 // The published description must keep describing exactly the accepted ordinary
 // logout contract: the documented optional body fields, a success that returns
-// no payload at all and every failure status a released v1 client handles.
+// no payload at all and every failure status a client handles.
 func TestPublishedHTTPDescriptionKeepsTheLogoutContract(t *testing.T) {
-	fixture := readFixture[logoutFixture](t, "logout_v1.json")
+	fixture := readFixture[logoutFixture](t, "logout_v2.json")
 	description := published(t)
 	operation := operationOf(t, description, fixture.operationContract)
 

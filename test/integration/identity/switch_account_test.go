@@ -167,10 +167,10 @@ func TestAccountSwitchRemovesOnlyThatSendersOwnAssociations(t *testing.T) {
 
 	// The switched installation registers again without its old ID, so it never
 	// inherits the registration the switch left behind.
-	environment.provider.Accept("code-switcher-new", identity.Identity{AppID: "wx-app", OpenID: "openid-switcher"})
+	environment.provider.Accept("code-switcher-new", identity.Identity{AppID: "wx-app", OpenID: "openid-switcher-new"})
 	registered := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switcher-new"}`)
-	if registered.SenderID == switcher.SenderID {
-		t.Errorf("the new registration reused the switched Sender ID %q", registered.SenderID)
+	if registered.SenderID == switcher.SenderID || registered.AccountID == switcher.AccountID {
+		t.Error("the new login reused the previous Account or Sender ID")
 	}
 }
 
@@ -394,5 +394,63 @@ func TestAccountSwitchSerializesWithAnInFlightKeyConfirmation(t *testing.T) {
 	}
 	if state := environment.associationState(t, "pairing-switch-race-lock"); state != "removed" {
 		t.Errorf("the switched Sender's association state = %q, want removed", state)
+	}
+}
+
+func TestAccountSwitchRejectsAClaimWaitingForCleanup(t *testing.T) {
+	e := startLogin(t)
+	e.provider.Accept("code-switch-claim", identity.Identity{AppID: "wx-app", OpenID: "openid-switch-claim"})
+	sender := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-switch-claim"}`)
+	e.seedUnfinishedWork(t, "session-switch-existing", "receiver-switch-existing", "pairing-switch-existing", sender.SenderID)
+	e.exec(t, `INSERT INTO pin_glide.pairing_sessions (id, mode, receiver_id, token_digest, expires_at)
+		VALUES ('session-switch-unclaimed', 'new_receiver', 'receiver-switch-existing', 'digest-switch-unclaimed', now() + interval '5 minutes')`)
+
+	// Wait until the switch holds the Account lock but is blocked on cleanup.
+	tx, err := e.pool.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(t.Context(), `SELECT id FROM pin_glide.pairing_sessions
+		WHERE id = 'session-switch-existing' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	waitForLock := func(query string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for e.count(t, `SELECT count(*) FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND query LIKE $1`, query) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("request never waited for the transaction lock")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	type response struct {
+		status  int
+		payload []byte
+		err     error
+	}
+	post := func(path, body string) <-chan response {
+		done := make(chan response, 1)
+		go func() {
+			status, payload, _, err := concurrentPost(e, path, body, sender.UserSession.Token)
+			done <- response{status: status, payload: payload, err: err}
+		}()
+		return done
+	}
+	switched := post(logoutPath, switchAccountBody)
+	waitForLock("%authorized_sender_id = $1%FOR UPDATE%")
+	claimed := post("/v1/pairing-sessions/session-switch-unclaimed/authorize", "{}")
+	waitForLock("%FOR SHARE OF a%")
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-switched; result.err != nil || result.status != http.StatusNoContent {
+		t.Fatalf("switch returned %d, want 204: %v", result.status, result.err)
+	}
+	if result := <-claimed; result.err != nil || result.status != http.StatusUnauthorized ||
+		decodeProblem(t, result.payload).Code != "credential_invalid" {
+		t.Fatalf("claim after cleanup returned %d, want 401 credential_invalid: %v", result.status, result.err)
 	}
 }

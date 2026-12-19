@@ -44,9 +44,10 @@ func registerRefresh(api huma.API, service *domain.Service) {
 		OperationID: "PostAuthRefresh",
 		Tags:        []string{TagIdentity},
 		Method:      http.MethodPost,
-		Path:        "/v1/auth/refresh",
+		Path:        "/v2/auth/refresh",
 		Summary:     "Rotate the Sender credential bundle",
 		Description: fmt.Sprintf("Rotates the Sender's userSession, uploader and refresh credentials through one operation ID and its attempt number. "+
+			"Renewal uses local Service credentials and does not contact Casdoor. Each successful rotation extends F to seven days from issuance. "+
 			"The client persists that operation ID with the current bundle before it sends it, keeps one single-flight renewal at a time, stores a returned bundle atomically in secure storage, and discards a response that belongs to an inactive local login or logout generation. "+
 			"Attempt 0 is the original request and attempt 1 its one permitted retransmission of an uncertain outcome; either can commit first, and the service never replays a lost response. "+
 			"A recorded attempt equal to or higher than the submitted one reports 409 operation_superseded without issuing or revoking anything. "+
@@ -95,13 +96,13 @@ func registerLogout(api huma.API, service *domain.Service, devices DeviceRevocat
 		OperationID: "PostAuthLogout",
 		Tags:        []string{TagIdentity},
 		Method:      http.MethodPost,
-		Path:        "/v1/auth/logout",
+		Path:        "/v2/auth/logout",
 		Summary:     "Revoke the Sender's service access",
 		Description: "Revokes the current Sender's credential family, which is both access scopes and the renewal credential, without permanently closing its Device Registration; other installations and a family a fresh login replaced keep working. " +
-			"The default logout mode preserves the Sender's Pairings, and switch_account additionally removes only that Sender's own associations and cancels its unfinished reserved Pairing work in the same commit, because the next Account must not inherit them. Switching removes associations, so only the management credential may request it, and the client clears its local identity and pairing keys itself before requesting a new registration. " +
+			"Ordinary logout preserves the Sender's Pairings and the Casdoor browser session. With switch_account, the Service removes only this Sender's Pairings and cancels its unfinished Pairing Sessions and temporary credential grants in the same commit as credential revocation. Switching requires M. After a confirmed 204, clear the old identity and Pairing keys and start sign-in without the old senderId. " +
 			"The Sender's own authority for this operation is exactly one source: its management or upload credential in the Authorization header, or its renewal credential in the refreshToken body field. " +
 			"Renewing access first is never required, so a renewal credential authorizes logout while the access credentials have expired. " +
-			"A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked in either mode, before credential expiry, scope or revocation. An ordinary logout request offering both sources is rejected as 422 validation_failed, as was one without a usable source: an absent credential reports 401 credential_missing, an unknown or wrongly scoped one 401 credential_invalid, an expired one 401 credential_expired, and a credential an earlier logout or a fresh login revoked 401 credential_revoked. A switch_account request is decided by the management credential in its Authorization header alone, so a renewal credential in the body adds nothing to it, and one without that header credential reports 401 credential_missing, an unknown, wrongly scoped or already replaced one 401 credential_invalid, an expired one 401 credential_expired, and one whose registration an owner permanently closed 409 device_registration_revoked. " +
+			"A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked in either mode, before credential expiry, scope or revocation. Ordinary logout rejects two sources with 422 validation_failed. An absent credential reports 401 credential_missing, an unknown or wrongly scoped one 401 credential_invalid, an expired one 401 credential_expired, and a credential revoked by an earlier logout or fresh login 401 credential_revoked. For switch_account, only the Authorization header supplies authority. An absent credential reports 401 credential_missing, an unknown, wrongly scoped or already replaced one 401 credential_invalid, and an expired one 401 credential_expired. " +
 			"Ending this Sender's access never reaches back into work already admitted: a live delivery connection and a Delivery the service already accepted keep the authorization they were admitted with until they end, while every new request validates the current credentials again. " +
 			"A request that never reached the service revokes nothing, and the client stops forwarding locally at once without claiming remote sign-out it did not receive. " +
 			"This response carries no credential and is never cacheable.",

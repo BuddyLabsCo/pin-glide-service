@@ -158,12 +158,12 @@ func senderOutcome(err error) error {
 func (s *Service) senderTransaction(ctx context.Context, senderID string, now time.Time, change func(ctx context.Context, tx *sql.Tx) error) error {
 	cleanUp := senderCleanUp{}
 	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
-		// The Sender's unfinished work is locked before the Sender's own
-		// advisory lock, which is the order a claim, a completion and an
-		// explicit removal take those two locks in, so this change waits for
-		// them instead of deadlocking with them. Neither change below writes
-		// one of these reservations, so locking them here reads the same set.
-		reservations, err := lockSenderReservations(ctx, tx, senderID, now)
+		// Claims hold a shared Account lock. Wait for those claims before
+		// collecting the Sender's grants.
+		if err := lockSenderAccountForCleanup(ctx, tx, senderID); err != nil {
+			return err
+		}
+		grants, err := lockSenderGrants(ctx, tx, senderID, now)
 		if err != nil {
 			return err
 		}
@@ -173,7 +173,11 @@ func (s *Service) senderTransaction(ctx context.Context, senderID string, now ti
 		if err := change(ctx, tx); err != nil {
 			return err
 		}
-		cleanUp, err = cleanSenderPairings(ctx, tx, senderID, now, reservations)
+		cleanUp.Sessions, err = cancelReservations(ctx, tx, grants, now)
+		if err != nil {
+			return err
+		}
+		cleanUp.Removed, err = removeSenderAssociations(ctx, tx, senderID, now)
 		return err
 	})
 	if err != nil {
@@ -187,38 +191,6 @@ func (s *Service) senderTransaction(ctx context.Context, senderID string, now ti
 			s.deliveryNotifier.PairingRemoved(senderID, removed.ReceiverID, removed.PairingID)
 		}
 	}
-	for _, sessionID := range cleanUp.Sessions {
-		if session, err := sessionByID(ctx, s.pool, sessionID); err == nil {
-			s.sessionChanged(session, now)
-		}
-	}
+	s.sessionsChanged(context.WithoutCancel(ctx), cleanUp.Sessions, now)
 	return nil
-}
-
-// cleanSenderPairings cancels one Sender's unfinished authorized Pairing work
-// and removes that Sender's own associations inside the caller's transaction.
-// Another Sender's association with the same Receiver, the Receiver's
-// credential and its delivery connection are not touched.
-func cleanSenderPairings(ctx context.Context, tx *sql.Tx, senderID string, now time.Time, reservations []lockedReservation) (senderCleanUp, error) {
-	cleanUp := senderCleanUp{}
-	for _, reservation := range reservations {
-		// Closing a session releases its reservation exactly as an explicit
-		// cancellation does, so the two paths cannot drift apart and a stale
-		// confirmation report finds nothing left to activate.
-		if err := closeSession(ctx, tx, Session{
-			ID:               reservation.sessionID,
-			PendingPairingID: reservation.pairingID,
-		}, StateCanceled, now); err != nil {
-			return senderCleanUp{}, err
-		}
-		cleanUp.Sessions = append(cleanUp.Sessions, reservation.sessionID)
-	}
-	// Whatever this Sender still holds afterwards is removed with the same
-	// commit.
-	removed, err := removeSenderAssociations(ctx, tx, senderID, now)
-	if err != nil {
-		return senderCleanUp{}, err
-	}
-	cleanUp.Removed = removed
-	return cleanUp, nil
 }

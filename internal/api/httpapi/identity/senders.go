@@ -22,7 +22,7 @@ func registerListSenders(api huma.API, service *domain.Service) {
 		OperationID: "GetSelfSenders",
 		Tags:        []string{TagIdentity},
 		Method:      http.MethodGet,
-		Path:        "/v1/self/senders",
+		Path:        "/v2/self/senders",
 		Summary:     "List the Account's unrevoked Sender registrations",
 		Description: "Returns the complete list for the Account resolved from the current Sender management credential M, including the calling Sender and ordinary-logged-out registrations. Permanently revoked registrations are excluded. No Account selector, paging, search or filter parameters are supported. Ordered by createdAt descending, then senderId ascending. Active means unrevoked, not online, logged in or forwarding. " +
 			"U, R, F and restricted Pairing credentials do not authorize this operation. Failures report 401 for absent, unusable, wrongly scoped or expired M, 409 device_registration_revoked for a permanently closed acting Sender, and 503 service_unavailable for temporary storage failure. Listing makes no identity-provider call or credential, presence or revocation mutation. " +

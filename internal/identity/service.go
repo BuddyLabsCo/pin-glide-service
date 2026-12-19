@@ -39,10 +39,19 @@ func NewService(pool *sql.DB, providers ...Provider) *Service {
 // scope. A retained credential identifies a permanently closed Sender before
 // its own expiry, scope or revocation is considered.
 func (s *Service) Authenticate(ctx context.Context, rawCredential string, scope Scope) (string, error) {
+	return authenticate(ctx, s.pool, rawCredential, scope)
+}
+
+// AuthenticateTx rechecks Sender authority inside a caller's transaction.
+func (s *Service) AuthenticateTx(ctx context.Context, tx *sql.Tx, rawCredential string, scope Scope) (string, error) {
+	return authenticate(ctx, tx, rawCredential, scope)
+}
+
+func authenticate(ctx context.Context, db qrm.Queryable, rawCredential string, scope Scope) (string, error) {
 	if rawCredential == "" {
 		return "", ErrCredentialMissing
 	}
-	credential, err := findCredential(ctx, s.pool, digest(rawCredential))
+	credential, err := findCredential(ctx, db, digest(rawCredential))
 	if err != nil {
 		if errors.Is(err, ErrCredentialInvalid) {
 			return "", err
@@ -53,7 +62,7 @@ func (s *Service) Authenticate(ctx context.Context, rawCredential string, scope 
 	// the identity itself, so it is decided before the credential's own
 	// lifecycle: the closure also revoked the family's rows, and a client that
 	// never learns the registration is gone would keep asking for it.
-	switch state, err := registrationState(ctx, s.pool, credential.SenderID); {
+	switch state, err := registrationState(ctx, db, credential.SenderID); {
 	case errors.Is(err, ErrCredentialInvalid):
 		return "", err
 	case err != nil:

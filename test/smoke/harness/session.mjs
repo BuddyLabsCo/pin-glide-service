@@ -187,7 +187,7 @@ export class SmokeSession {
     const sender = this.sender(label);
     return this.request({
       method: 'POST',
-      path: '/v1/auth/refresh',
+      path: '/v2/auth/refresh',
       body: {
         refreshToken: token || credential(sender, 'refresh').token,
         operationId: operationID,
@@ -232,7 +232,7 @@ export class SmokeSession {
     const attempt = options.attempt ?? 0;
     const request = {
       method: 'POST',
-      path: '/v1/auth/refresh',
+      path: '/v2/auth/refresh',
       body: {
         refreshToken: options.token || this.token(label, 'refresh'),
         operationId: operationID,

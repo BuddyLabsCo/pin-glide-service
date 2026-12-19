@@ -20,11 +20,11 @@ import (
 )
 
 // refreshPath is the implemented credential renewal operation.
-const refreshPath = "/v1/auth/refresh"
+const refreshPath = "/v2/auth/refresh"
 
 // refreshFixturePath is the accepted renewal contract, relative to this
 // package.
-const refreshFixturePath = "../../fixtures/contract/http/refresh_v1.json"
+const refreshFixturePath = "../../fixtures/contract/http/refresh_v2.json"
 
 // refreshFixture is the accepted contract of credential renewal. The composed
 // service and the published description are both checked against it, so a

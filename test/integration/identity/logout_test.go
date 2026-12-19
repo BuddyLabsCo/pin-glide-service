@@ -23,10 +23,10 @@ import (
 )
 
 // logoutPath is the implemented ordinary logout operation.
-const logoutPath = "/v1/auth/logout"
+const logoutPath = "/v2/auth/logout"
 
 // logoutFixturePath is the accepted logout contract, relative to this package.
-const logoutFixturePath = "../../fixtures/contract/http/logout_v1.json"
+const logoutFixturePath = "../../fixtures/contract/http/logout_v2.json"
 
 // logoutFixture is the accepted contract of ordinary logout. Every failure
 // status lists the codes the accepted contract defines for it.

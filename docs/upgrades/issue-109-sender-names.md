@@ -66,6 +66,8 @@ The schema addition preserves existing identity, Pairing and credential data. Ro
 
 `GET /v1/self/senders` requires current Sender management authority M and derives the Account from that credential. It has no Account selector, paging, search or filters. U, R, F and restricted Pairing credentials cannot authorize it. Listing calls no identity provider and changes no credentials, presence or revocation state.
 
+Clients using Casdoor browser sign-in use `GET /v2/self/senders` with the same inventory fields.
+
 The `200` response has only `items`. Each item has `senderId`, nonempty `deviceName`, `state: "active"`, `createdAt` in RFC 3339 UTC, and `revokedAt: null`. The complete list includes self and ordinary-logged-out Senders, excludes permanently revoked registrations, and sorts by creation time descending, then Sender ID ascending. Active means unrevoked; it does not describe login or online status. Match the current row using the client's saved Sender ID.
 
 Use the existing `POST /v1/devices/{id}/revoke` with actor M, the target Sender ID, and fresh matching QQ owner proof. After a successful reload for the same Account, absence of the selected target confirms revocation. If it remains, retry revocation. A failed list request establishes neither outcome. Errors remain Problem Details: `401` for unusable M, `409 device_registration_revoked` for a permanently closed actor, and `503 service_unavailable` for temporary storage failure.

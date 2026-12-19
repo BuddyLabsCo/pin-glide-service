@@ -6,8 +6,13 @@
 package pairing_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
+	"time"
+
+	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
+	"github.com/coder/websocket"
 )
 
 // switchAccountBody is the wire body of one Account switch.
@@ -36,11 +41,28 @@ func TestAccountSwitchAnnouncesItsRemovedAssociationToTheReceiver(t *testing.T) 
 		t.Fatalf("the other Sender's association = %q, want active", state.state)
 	}
 	delivery := receiverConnected(t, environment, issued.ReceiverToken)
+	recovery, restricted := environment.approvedRecovery(t, first, held.ReceiverID,
+		"switch-recovery-approval", "openid-switch-notify", held.PairingID, claimed.PairingID)
+	pairingSocket := environment.dial(t, recovery.SessionID, restricted)
+	var snapshot protocol.PairingState
+	readFrame(t, pairingSocket, &snapshot)
 
-	if status, payload := environment.post(t, "/v1/auth/logout", switchAccountBody, first.UserSession.Token); status != http.StatusNoContent {
+	if status, payload := environment.post(t, "/v2/auth/logout", switchAccountBody, first.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("switch status = %d, want %d: %s", status, http.StatusNoContent, payload)
 	}
 
+	if status, _, payload := environment.redeem(t, recovery.SessionID, restricted, "after-switch", 0); status != http.StatusGone {
+		t.Fatalf("the switching Sender's recovery grant returned %d, want 410 (%d response bytes)", status, len(payload))
+	}
+	readFrame(t, pairingSocket, &snapshot)
+	if snapshot.Session.State != "canceled" {
+		t.Fatalf("recovery session state = %q, want canceled", snapshot.Session.State)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err := pairingSocket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("canceled recovery channel did not close with policy violation: %v", err)
+	}
 	assertPairingRemoved(t, delivery, first.SenderID, held.PairingID)
 	if state := environment.associationOf(t, claimed.PairingID); state.state != "active" {
 		t.Errorf("the other Sender's association = %q after the switch, want its untouched active one", state.state)

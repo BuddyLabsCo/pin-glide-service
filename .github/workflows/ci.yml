@@ -119,11 +119,13 @@ jobs:
       - name: Run tests
         run: make test
 
-      - name: Test sign-in, Account disablement, model authorization and retention
+      - name: Test sign-in, Sender sessions, Account disablement, model authorization and retention
         run: |
           go test -tags=integration ./test/integration/casdoor ./test/integration/privacy
           go test -tags=integration ./test/integration/identity ./test/integration/pairing ./test/integration/model \
             -run '^(TestCasdoorLoginRollsBackWhenCredentialStorageFails|TestSenderLoginRejectsInvalidDeviceNames|TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender|TestModelCredentialsRejectSenderAuthority)$'
+          go test -tags=integration ./test/integration/identity ./test/integration/pairing \
+            -run '^Test(Refresh|Logout|SenderInventory|AccountSwitch|RestoredSenderRenewsDuringCasdoorOutage)'
 
   build:
     name: Build and upload evidence
