@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 
 import { createFixturePlan } from '../harness/fixtures.mjs';
+import { loadReleaseContracts } from '../harness/scenario-contract.mjs';
 import { renderExpirePairingSessionSQL } from './fixtures.mjs';
 import { SmokeSession } from '../harness/session.mjs';
 import { opaqueRelayPayload, runPairingScenario } from './support.mjs';
@@ -166,11 +166,22 @@ test('Pairing Session expiry SQL is guarded and escapes its run-owned identifier
   assert.match(sql, /WHERE id = 'session-''run'/);
 });
 
-test('Pairing evidence records the contract operations, messages and source commit', async () => {
+test('Pairing evidence checks and hashes the selected release contracts', async () => {
   const recorded = [];
+  const sourceCommit = 'd'.repeat(40);
+  const openapi = 'paths:\n  /v1/pairing-sessions:\n    post:\n      operationId: PostPairingSessions\n';
+  const asyncapi = 'channels:\n  pairingSessionEvents:\n    address: /v1/pairing-sessions/{id}/events\ncomponents:\n  messages:\n    pairingState:\n      name: pairing_state\n';
+  const contracts = await loadReleaseContracts('/repository', sourceCommit, async (command, args, options) => {
+    assert.equal(command, 'git');
+    assert.equal(options.cwd, '/repository');
+    assert.equal(args[0], 'show');
+    if (args[1] === `${sourceCommit}:generated/protocol/openapi.yaml`) return { stdout: openapi };
+    assert.equal(args[1], `${sourceCommit}:generated/protocol/asyncapi.yaml`);
+    return { stdout: asyncapi };
+  });
   const session = {
     requestIds: ['request-1'],
-    target: { ...TARGET, sourceCommit: 'source-commit' },
+    contracts,
     evidence: { record(entry) { recorded.push(entry); } },
   };
   await runPairingScenario(
@@ -183,18 +194,18 @@ test('Pairing evidence records the contract operations, messages and source comm
     openapi: {
       source: 'generated/protocol/openapi.yaml',
       digest: createHash('sha256')
-        .update(readFileSync('generated/protocol/openapi.yaml'))
+        .update(openapi)
         .digest('hex'),
     },
     asyncapi: {
       source: 'generated/protocol/asyncapi.yaml',
       digest: createHash('sha256')
-        .update(readFileSync('generated/protocol/asyncapi.yaml'))
+        .update(asyncapi)
         .digest('hex'),
     },
     http: [{ name: 'PostPairingSessions', source: 'generated/protocol/openapi.yaml' }],
     wss: [{ name: 'pairing_state', source: 'generated/protocol/asyncapi.yaml' }],
-    sourceCommit: 'source-commit',
+    sourceCommit,
   };
   assert.deepEqual(recorded, [{
     scenario: 'contract identity',
@@ -206,4 +217,13 @@ test('Pairing evidence records the contract operations, messages and source comm
       requestIds: [],
     },
   }]);
+  await assert.rejects(
+    () => runPairingScenario(
+      session,
+      'unpublished operation',
+      { http: ['PostAuthLoginInit'], wss: [] },
+      () => assert.fail('a scenario using an unpublished operation ran'),
+    ),
+    /unpublished HTTP operation PostAuthLoginInit/,
+  );
 });

@@ -13,10 +13,11 @@ function credential(sender, scope) {
 }
 
 export class SmokeSession {
-  constructor({ target, remote, http, evidence, plan, retentionCleanup = null }) {
+  constructor({ target, remote, http, contracts, evidence, plan, retentionCleanup = null }) {
     this.target = target;
     this.remote = remote;
     this.http = http;
+    this.contracts = contracts;
     this.evidence = evidence;
     this.plan = plan;
     this.startedAt = new Date().toISOString();
@@ -29,12 +30,13 @@ export class SmokeSession {
     this.retentionCleanup = retentionCleanup;
   }
 
-  static async create({ target, remote, http, evidence, plan, retentionCleanup = null }) {
+  static async create({ target, remote, http, contracts, evidence, plan, retentionCleanup = null }) {
     await remote.sql(renderBootstrapSQL(plan));
     const session = new SmokeSession({
       target,
       remote,
       http,
+      contracts,
       evidence,
       plan,
       retentionCleanup,

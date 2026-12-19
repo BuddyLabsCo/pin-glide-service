@@ -1,30 +1,41 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { runProcess } from '../support/commands.mjs';
 
 const openAPI = 'generated/protocol/openapi.yaml';
 const asyncAPI = 'generated/protocol/asyncapi.yaml';
-const openapiText = readFileSync(new URL('../../../generated/protocol/openapi.yaml', import.meta.url), 'utf8');
-const asyncapiText = readFileSync(new URL('../../../generated/protocol/asyncapi.yaml', import.meta.url), 'utf8');
-const digests = {
-  openapi: createHash('sha256').update(openapiText).digest('hex'),
-  asyncapi: createHash('sha256').update(asyncapiText).digest('hex'),
-};
+
+export async function loadReleaseContracts(root, sourceCommit, run = runProcess) {
+  if (!/^[a-f0-9]{40}$/.test(sourceCommit)) {
+    throw new Error('Release contract source must be a full Git commit SHA');
+  }
+  try {
+    const [openapi, asyncapi] = await Promise.all([
+      run('git', ['show', `${sourceCommit}:${openAPI}`], { cwd: root }),
+      run('git', ['show', `${sourceCommit}:${asyncAPI}`], { cwd: root }),
+    ]);
+    return { sourceCommit, openapiText: openapi.stdout, asyncapiText: asyncapi.stdout };
+  } catch (error) {
+    throw new Error(`Published contracts for ${sourceCommit} are unavailable in the local repository`, { cause: error });
+  }
+}
 
 // The published close meanings are the authority for what a connection must
 // send, so scenarios assert against them rather than a second copy.
-export const closeMeaning = Object.fromEntries(
-  [...asyncapiText.matchAll(/- code: (\d+)\s*\n\s+description: [^\n]*\n\s+reason: ?"?([^"\n]*)"?/g)]
-    .map(match => [Number(match[1]), match[2]]),
-);
+export function closeMeanings({ asyncapiText }) {
+  return Object.fromEntries(
+    [...asyncapiText.matchAll(/- code: (\d+)\s*\n\s+description: [^\n]*\n\s+reason: ?"?([^"\n]*)"?/g)]
+      .map(match => [Number(match[1]), match[2]]),
+  );
+}
 
-export function operationIdentity(name) {
+function operationIdentity(openapiText, name) {
   if (!openapiText.includes(`operationId: ${name}`)) {
     throw new Error(`Scenario names an unpublished HTTP operation ${name}`);
   }
   return { name, source: openAPI };
 }
 
-export function messageIdentity(name, wireName) {
+function messageIdentity(asyncapiText, name, wireName) {
   if (!wireName || !asyncapiText.includes(`name: ${wireName}`)) {
     throw new Error(`Scenario names an unpublished WSS message ${name}`);
   }
@@ -32,11 +43,12 @@ export function messageIdentity(name, wireName) {
 }
 
 export function contractEvidence(session, exercised, wireNames) {
+  const { sourceCommit, openapiText, asyncapiText } = session.contracts;
   return {
-    openapi: { source: openAPI, digest: digests.openapi },
-    asyncapi: { source: asyncAPI, digest: digests.asyncapi },
-    http: exercised.http.map(operationIdentity),
-    wss: exercised.wss.map(name => messageIdentity(name, wireNames[name])),
-    ...(session.target.sourceCommit ? { sourceCommit: session.target.sourceCommit } : {}),
+    openapi: { source: openAPI, digest: createHash('sha256').update(openapiText).digest('hex') },
+    asyncapi: { source: asyncAPI, digest: createHash('sha256').update(asyncapiText).digest('hex') },
+    http: exercised.http.map(name => operationIdentity(openapiText, name)),
+    wss: exercised.wss.map(name => messageIdentity(asyncapiText, name, wireNames[name])),
+    sourceCommit,
   };
 }

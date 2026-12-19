@@ -80,7 +80,7 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		}
 	}
 
-	err = s.inTransaction(ctx, func(tx *sql.Tx) error {
+	err = s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// Account status changes cancel grants under the same Account lock.
 		if err := lockActiveSenderAccount(ctx, tx, request.SenderID); err != nil {
 			return err
@@ -94,6 +94,12 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		if err := checkClaim(session, request.SenderID, now); err != nil || session.AuthorizedSenderID != "" {
 			return err
 		}
+		// Registration and reservation writes can wait after the session is locked.
+		defer func() {
+			if err == nil && session.Expired(time.Now().UTC()) {
+				err = ErrSessionExpired
+			}
+		}()
 		if err := claimSession(ctx, tx, request.SessionID, request.SenderID); err != nil {
 			return err
 		}

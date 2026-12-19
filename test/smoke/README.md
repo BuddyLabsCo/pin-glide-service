@@ -72,10 +72,11 @@ stray shell export cannot retarget or re-expose the installation. `install.sh`
 writes snapshots as the invoking `SUDO_UID` and `SUDO_GID` when called under
 `sudo`, so the operator can read the archive.
 
-No YAML asset hash is validated. The runner still rejects draft or prerelease
-tags, checks the release source commit, validates the declared upgrade origin,
-and verifies that every scenario names a published HTTP operation or WSS
-message. Repository-wide contract checks remain part of `make check-contracts`.
+The runner checks each scenario against the OpenAPI and AsyncAPI files at the
+published release's source commit and records their digests. The commit must be
+available in the local Git repository. The runner also checks release status
+and the declared upgrade origin. Use `make check-contracts` to validate the
+current checkout's contracts.
 
 ## Evidence classes
 

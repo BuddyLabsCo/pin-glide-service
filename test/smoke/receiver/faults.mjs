@@ -1,7 +1,7 @@
 import { renderInvalidateReceiverCredentialSQL } from './fixtures.mjs';
 import { pairReceiver } from '../pairing/helpers.mjs';
+import { closeMeanings } from '../harness/scenario-contract.mjs';
 import {
-  closeMeaning,
   expectNoFrame,
   openDelivery,
   receiverCredentialFacts,
@@ -87,6 +87,7 @@ export async function invalidatedGeneration(session) {
 }
 
 export async function restartAndReconnect(session, pairing) {
+  const closeMeaning = closeMeanings(session.contracts);
   const socket = await openDelivery(session, pairing.receiverToken);
   try {
     await waitForPresence(session, 'receiver-main', pairing.pairingID, 'online', presenceWait);

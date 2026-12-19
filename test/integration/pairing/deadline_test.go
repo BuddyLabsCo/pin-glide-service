@@ -5,6 +5,7 @@ package pairing_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -49,6 +50,27 @@ func TestClaimRejectsCancellationOrExpiryWhileWaiting(t *testing.T) {
 	}
 }
 
+func TestClaimRollsBackWhenRegistrationWriteOutlastsSession(t *testing.T) {
+	e := start(t)
+	sender := e.sender(t, "", "openid-claim-expired-write")
+	session, _ := e.createSession(t, "new_receiver", "", "")
+	expiresAt := e.shortDeadline(t, session.SessionID)
+	tx := e.lockPairingWork(t, `SELECT id FROM pin_glide.identity_receiver_registrations WHERE id = $1 FOR UPDATE`, session.ReceiverID)
+	claimed := e.postWhileLocked(t, tx, "/v2/pairing-sessions/"+session.SessionID+"/authorize", `{}`, sender.UserSession.Token)
+	commitAfterDeadline(t, tx, expiresAt)
+
+	result := <-claimed
+	if result.status != http.StatusGone || result.code() != "pairing_session_expired" {
+		t.Fatalf("delayed claim = %d %q, want 410 pairing_session_expired", result.status, result.code())
+	}
+	if state := e.sessionState(t, session.SessionID); state != "awaiting_authorization" {
+		t.Errorf("delayed claim left session %q, want awaiting_authorization", state)
+	}
+	if held := e.heldReceivers(t, sender.SenderID); held != 0 {
+		t.Errorf("delayed claim left %d reservations, want none", held)
+	}
+}
+
 func TestFinalReportRejectsExpiryWhileWaitingForSenderCapacity(t *testing.T) {
 	e := start(t)
 	sender := e.sender(t, "", "openid-final-report-expiry")
@@ -61,18 +83,10 @@ func TestFinalReportRejectsExpiryWhileWaitingForSenderCapacity(t *testing.T) {
 	}
 	tx := e.lockPairingWork(t, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, sender.SenderID)
 
-	var expiresAt time.Time
-	if err := e.pool.QueryRowContext(t.Context(), `
-		UPDATE pin_glide.pairing_sessions SET expires_at = clock_timestamp() + interval '3 seconds'
-		WHERE id = $1 RETURNING expires_at`, held.SessionID).Scan(&expiresAt); err != nil {
-		t.Fatal(err)
-	}
+	expiresAt := e.shortDeadline(t, held.SessionID)
 	reported := e.postWhileLocked(t, tx, "/v2/pairing-sessions/"+held.SessionID+"/complete",
 		`{"keyConfirmation":"confirmed"}`, restricted)
-	time.Sleep(time.Until(expiresAt))
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	commitAfterDeadline(t, tx, expiresAt)
 	result := <-reported
 	if result.status != http.StatusUnauthorized || decodeProblem(t, result.body).Code != "credential_expired" {
 		t.Fatalf("delayed final report = %d %s, want 401 credential_expired", result.status, result.body)
@@ -94,6 +108,37 @@ func TestFinalReportRejectsExpiryWhileWaitingForSenderCapacity(t *testing.T) {
 	}
 }
 
+func TestExpiredReplacementKeepsTheWorkingPairing(t *testing.T) {
+	e := start(t)
+	sender := e.sender(t, "", "openid-expired-replacement")
+	original, credential := e.paired(t, sender, "Current")
+	offer, restricted := e.addSender(t, original.ReceiverID, credential.ReceiverToken)
+	if status, _, _ := e.authorize(t, offer.SessionID, "Replacement", sender.UserSession.Token); status != http.StatusOK {
+		t.Fatalf("claim replacement = %d, want 200", status)
+	}
+	if status, _, _ := e.complete(t, offer.SessionID, sender.UserSession.Token); status != http.StatusOK {
+		t.Fatalf("Sender report = %d, want 200", status)
+	}
+	expiresAt := e.shortDeadline(t, offer.SessionID)
+	tx := e.lockPairingWork(t, `SELECT id FROM pin_glide.pairing_pairings WHERE id = $1 FOR UPDATE`, original.PairingID)
+	reported := e.postWhileLocked(t, tx, "/v2/pairing-sessions/"+offer.SessionID+"/complete",
+		`{"keyConfirmation":"confirmed"}`, restricted)
+	commitAfterDeadline(t, tx, expiresAt)
+
+	result := <-reported
+	if result.status != http.StatusUnauthorized || result.code() != "credential_expired" {
+		t.Fatalf("delayed replacement = %d %q, want 401 credential_expired", result.status, result.code())
+	}
+	status, active, _ := e.listOwnReceivers(t, sender.UserSession.Token)
+	if status != http.StatusOK || len(active) != 1 || active[0].PairingID != original.PairingID {
+		t.Fatalf("Receiver list = %d %+v, want the original Pairing %s", status, active, original.PairingID)
+	}
+	if count := e.count(t, `SELECT count(*) FROM pin_glide.pairing_sessions
+		WHERE id = $1 AND receiver_confirmed_at IS NOT NULL`, offer.SessionID); count != 0 {
+		t.Fatal("the expired replacement recorded the Receiver report")
+	}
+}
+
 func TestRedemptionRejectsExpiryWhileWaitingForSession(t *testing.T) {
 	e := start(t)
 	sender := e.sender(t, "", "openid-redeem-expiry")
@@ -106,19 +151,43 @@ func TestRedemptionRejectsExpiryWhileWaitingForSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := <-redeemed
-	if result.status != http.StatusUnauthorized || decodeProblem(t, result.body).Code != "credential_expired" {
-		t.Fatalf("delayed redemption = %d %s, want 401 credential_expired", result.status, result.body)
+	if result.status != http.StatusUnauthorized || result.code() != "credential_expired" {
+		t.Fatalf("delayed redemption = %d %q, want 401 credential_expired", result.status, result.code())
 	}
 	if credentials, _ := e.currentCredential(t, session.ReceiverID); credentials != 0 {
 		t.Fatalf("delayed redemption issued %d Receiver credentials, want none", credentials)
 	}
 }
 
+func TestExpiredRedemptionRetransmissionKeepsTheOriginalCredential(t *testing.T) {
+	e := start(t)
+	sender := e.sender(t, "", "openid-expired-retransmission")
+	session, restricted := e.readySession(t, sender)
+	status, original, _ := e.redeem(t, session.SessionID, restricted, "redemption", 0)
+	if status != http.StatusOK {
+		t.Fatalf("initial redemption = %d, want 200", status)
+	}
+	expiresAt := e.shortDeadline(t, session.SessionID)
+	tx := e.lockPairingWork(t, `SELECT receiver_id FROM pin_glide.identity_receiver_credentials WHERE receiver_id = $1 AND revoked_at IS NULL FOR UPDATE`,
+		session.ReceiverID)
+	redeemed := e.postWhileLocked(t, tx, "/v2/pairing-sessions/"+session.SessionID+"/receiver-token",
+		`{"operationId":"redemption","attempt":1}`, restricted)
+	commitAfterDeadline(t, tx, expiresAt)
+
+	result := <-redeemed
+	if result.status != http.StatusUnauthorized || result.code() != "credential_expired" {
+		t.Fatalf("delayed retransmission = %d %q, want 401 credential_expired", result.status, result.code())
+	}
+	if count, generation := e.currentCredential(t, session.ReceiverID); count != 1 || generation != 1 {
+		t.Errorf("delayed retransmission left %d current credentials at generation %d, want generation 1 only", count, generation)
+	}
+	receiverConnected(t, e, original.ReceiverToken)
+}
+
 func TestIdlePairingSubscriptionClosesAtExpiry(t *testing.T) {
 	e := start(t)
 	session, credential := e.createSession(t, "new_receiver", "", "")
-	e.exec(t, `UPDATE pin_glide.pairing_sessions SET expires_at = clock_timestamp() + interval '2 seconds' WHERE id = $1`,
-		session.SessionID)
+	expiresAt := e.shortDeadline(t, session.SessionID)
 	socket := e.dial(t, session.SessionID, credential)
 	var initial struct {
 		Type string `json:"type"`
@@ -127,16 +196,50 @@ func TestIdlePairingSubscriptionClosesAtExpiry(t *testing.T) {
 	if initial.Type != "pairing_state" {
 		t.Fatalf("initial frame = %q, want pairing_state", initial.Type)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	const closeTolerance = time.Second
+	ctx, cancel := context.WithDeadline(t.Context(), expiresAt.Add(closeTolerance))
 	defer cancel()
 	if _, _, err := socket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("idle subscription ended with %v, want Close 1008", err)
+	}
+	if delta := time.Since(expiresAt); delta < -25*time.Millisecond || delta > closeTolerance {
+		t.Errorf("idle subscription closed %s relative to its deadline", delta)
 	}
 }
 
 type blockedResponse struct {
 	status int
 	body   []byte
+}
+
+func (r blockedResponse) code() string {
+	if r.status < http.StatusBadRequest {
+		return ""
+	}
+	var p problem
+	if err := json.Unmarshal(r.body, &p); err != nil {
+		return ""
+	}
+	return p.Code
+}
+
+func (e *environment) shortDeadline(t *testing.T, sessionID string) time.Time {
+	t.Helper()
+	var expiresAt time.Time
+	if err := e.pool.QueryRowContext(t.Context(), `
+		UPDATE pin_glide.pairing_sessions SET expires_at = clock_timestamp() + interval '3 seconds'
+		WHERE id = $1 RETURNING expires_at`, sessionID).Scan(&expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	return expiresAt
+}
+
+func commitAfterDeadline(t *testing.T, tx *sql.Tx, expiresAt time.Time) {
+	t.Helper()
+	time.Sleep(time.Until(expiresAt))
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *environment) lockPairingWork(t *testing.T, statement, id string) *sql.Tx {

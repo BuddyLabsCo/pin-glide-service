@@ -14,7 +14,6 @@ import {
   runDeterministicTests,
   withApiRestart,
 } from './support.mjs';
-import { TARGET } from '../harness/target.mjs';
 
 test('Receiver credential invalidation SQL is guarded, run-owned and escaped', () => {
   const plan = createFixturePlan({ runId: 'receiver-test' });
@@ -257,7 +256,11 @@ test('Receiver evidence maps published HTTP operations and WSS messages', async 
   const recorded = [];
   const session = {
     requestIds: [],
-    target: { ...TARGET, sourceCommit: 'source-commit' },
+    contracts: {
+      sourceCommit: 'source-commit',
+      openapiText: 'operationId: GetSelfReceivers\n',
+      asyncapiText: 'name: receipt\n',
+    },
     evidence: {
       record(entry) {
         recorded.push(entry);

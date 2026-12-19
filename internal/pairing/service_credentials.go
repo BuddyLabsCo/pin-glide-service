@@ -32,7 +32,7 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest) (Sessio
 	// A recovery report still announces the association its Sender no longer
 	// holds and the sessions whose reservation closed, once the commit is done.
 	outcome := recoveryOutcome{}
-	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
+	err := s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		session, err := lockedSessionByID(ctx, tx, request.SessionID)
 		if err != nil {
 			return err
@@ -44,6 +44,12 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest) (Sessio
 		if session.Expired(now) {
 			return expiryError
 		}
+		// A replacement may wait on the current Pairing's row during activation.
+		defer func() {
+			if err == nil && session.Expired(time.Now().UTC()) {
+				err = expiryError
+			}
+		}()
 		if session.Mode != ModeRecoverReceiver && (request.KeyConfirmation != KeyConfirmed || len(request.RetainedPairingIDs) > 0) {
 			// Only a recovery reports a missing key or the key inventory of a
 			// Receiver.
@@ -153,7 +159,7 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 	supersededAccess := ""
 	stale := false
 	replaced := []string{}
-	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
+	err := s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// The restricted credential decides its own validity before the
 		// session's protected state: an expired B is an expired credential.
 		session, err := sessionByTokenDigest(ctx, tx, digest(request.Token))
@@ -184,6 +190,12 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 		if session.Expired(now) {
 			return ErrCredentialExpired
 		}
+		// Rotating R may wait on the current credential's row.
+		defer func() {
+			if err == nil && session.Expired(time.Now().UTC()) {
+				err = ErrCredentialExpired
+			}
+		}()
 
 		switch session.Mode {
 		case ModeAddSender:
