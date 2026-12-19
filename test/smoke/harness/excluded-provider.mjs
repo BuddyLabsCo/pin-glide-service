@@ -1,23 +1,23 @@
 import { runScenario } from './scenario.mjs';
 import { runDeterministicTests } from './deterministic.mjs';
 
-// The unattended journey cannot obtain a fresh provider authorization code.
+// The unattended journey cannot obtain a signed Casdoor browser login or fresh owner proof.
 // These integration tests use provider fakes to keep the excluded business
 // paths observable without labeling them as local smoke coverage.
 export const excludedProviderTestReferences = Object.freeze([
   {
-    test: 'TestWeChatLoginRegistersAndRestoresSenderInstallations',
-    package: './test/integration/identity',
+    test: 'TestLoginCompleteConsumesOneProofAndIsolatesSubjects',
+    package: './test/integration/casdoor',
     level: 'integration',
-    covers: ['wechat-login', 'login-family-replacement', 'provider-identity-mapping'],
-    observes: 'fresh WeChat login registers, restores and replaces one Sender family without merging another identity',
+    covers: ['casdoor-login', 'single-use-context', 'issuer-subject-mapping'],
+    observes: 'one signed proof can issue one bundle and a different subject cannot inherit the Account',
   },
   {
-    test: 'TestQQLoginCreatesRestoresAndSeparatesAccounts',
+    test: 'TestCasdoorLoginRegistersAndRestoresSenderInstallations',
     package: './test/integration/identity',
     level: 'integration',
-    covers: ['qq-login', 'login-family-replacement', 'provider-identity-mapping'],
-    observes: 'fresh QQ login registers, restores and replaces one Sender family while WeChat remains a separate namespace',
+    covers: ['casdoor-login', 'login-family-replacement', 'issuer-subject-mapping'],
+    observes: 'Casdoor sign-in registers and restores a Sender and replaces its credential family',
   },
   {
     test: 'TestOwnerRevocationRequiresAnOwnedRegistrationAndFreshSameAccountProof',

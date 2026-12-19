@@ -44,9 +44,14 @@ func NewDiscovery(issuer, organization, clientID string, client *http.Client) *D
 // LoginConfiguration checks the application metadata and its signing-key source
 // within one deadline. Errors contain no upstream payloads or URLs.
 func (d *Discovery) LoginConfiguration(ctx context.Context) (identity.LoginConfiguration, error) {
+	configuration, _, err := d.signingKeys(ctx)
+	return configuration, err
+}
+
+func (d *Discovery) signingKeys(ctx context.Context) (identity.LoginConfiguration, []jose.JSONWebKey, error) {
 	issuer, err := httpsURL(d.issuer)
 	if err != nil || issuer.RawQuery != "" || issuer.ForceQuery || d.organization == "" || d.clientID == "" {
-		return identity.LoginConfiguration{}, errors.New("invalid or missing Casdoor login configuration")
+		return identity.LoginConfiguration{}, nil, errors.New("invalid or missing Casdoor login configuration")
 	}
 	origin := (&url.URL{Scheme: issuer.Scheme, Host: issuer.Host}).String()
 	discoveryURL := origin + applicationPath + "openid-configuration"
@@ -62,27 +67,27 @@ func (d *Discovery) LoginConfiguration(ctx context.Context) (identity.LoginConfi
 		ChallengeMethods      []string `json:"code_challenge_methods_supported"`
 	}
 	if !d.readJSON(ctx, discoveryURL, &metadata) {
-		return identity.LoginConfiguration{}, errors.New("could not read Casdoor discovery")
+		return identity.LoginConfiguration{}, nil, errors.New("could not read Casdoor discovery")
 	}
 	_, authorizationErr := httpsURL(metadata.AuthorizationEndpoint)
 	_, tokenErr := httpsURL(metadata.TokenEndpoint)
 	if metadata.Issuer != d.issuer || metadata.JWKSURI != origin+applicationPath+"jwks" ||
 		authorizationErr != nil || tokenErr != nil || !slices.Contains(metadata.ChallengeMethods, "S256") {
-		return identity.LoginConfiguration{}, errors.New("unexpected Casdoor discovery metadata")
+		return identity.LoginConfiguration{}, nil, errors.New("unexpected Casdoor discovery metadata")
 	}
 
 	var keys struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
 	if !d.readJSON(ctx, metadata.JWKSURI, &keys) {
-		return identity.LoginConfiguration{}, errors.New("could not read Casdoor signing keys")
+		return identity.LoginConfiguration{}, nil, errors.New("could not read Casdoor signing keys")
 	}
-	hasSigningKey := false
+	var signingKeys []jose.JSONWebKey
 	for _, raw := range keys.Keys {
 		var key jose.JSONWebKey
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &key) != nil || json.Unmarshal(raw, &fields) != nil {
-			return identity.LoginConfiguration{}, errors.New("could not read Casdoor signing keys")
+			return identity.LoginConfiguration{}, nil, errors.New("could not read Casdoor signing keys")
 		}
 		// The JOSE decoder does not retain key_ops.
 		if operations, declared := fields["key_ops"]; declared {
@@ -91,12 +96,14 @@ func (d *Discovery) LoginConfiguration(ctx context.Context) (identity.LoginConfi
 				continue
 			}
 		}
-		hasSigningKey = hasSigningKey || isPublicSigningKey(key)
+		if isPublicSigningKey(key) {
+			signingKeys = append(signingKeys, key)
+		}
 	}
-	if hasSigningKey {
-		return identity.LoginConfiguration{Issuer: d.issuer, ClientID: d.clientID, DiscoveryURL: discoveryURL}, nil
+	if len(signingKeys) != 0 {
+		return identity.LoginConfiguration{Issuer: d.issuer, ClientID: d.clientID, DiscoveryURL: discoveryURL}, signingKeys, nil
 	}
-	return identity.LoginConfiguration{}, errors.New("no public signing key in Casdoor JWKS")
+	return identity.LoginConfiguration{}, nil, errors.New("no public signing key in Casdoor JWKS")
 }
 
 func isPublicSigningKey(key jose.JSONWebKey) bool {
@@ -140,6 +147,10 @@ func (d *Discovery) readJSON(ctx context.Context, endpoint string, target any) b
 	if err != nil {
 		return false
 	}
+	return d.readResponse(request, target)
+}
+
+func (d *Discovery) readResponse(request *http.Request, target any) bool {
 	response, err := d.client.Do(request)
 	if err != nil {
 		return false

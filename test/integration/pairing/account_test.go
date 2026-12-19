@@ -3,11 +3,18 @@
 package pairing_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
+	"time"
 
+	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
+	"github.com/coder/websocket"
 )
 
 // Account reads accept current R without proving connection possession. A
@@ -22,8 +29,8 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 		t.Fatalf("redeem = %d: %s", status, payload)
 	}
 	assertAccount(t, e, issued.ReceiverToken, owner.AccountID, nil, nil)
-	assertAccount(t, e, owner.Uploader.Token, owner.AccountID, nil, nil)
-	assertAccount(t, e, foreign.Uploader.Token, foreign.AccountID, nil, nil)
+	assertAccount(t, e, owner.UserSession.Token, owner.AccountID, nil, nil)
+	assertAccount(t, e, foreign.UserSession.Token, foreign.AccountID, nil, nil)
 	assertAccountRejected(t, e, restricted)
 
 	// Even the oldest stored display data remains readable while QQ is
@@ -32,7 +39,7 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 		nickname = 'Old name', avatar_url = 'https://qq.example/old' WHERE id = $1`, owner.AccountID)
 	e.qq.Fail("owner", identity.ErrIdentityProvider)
 	assertAccount(t, e, issued.ReceiverToken, owner.AccountID, "Old name", "https://qq.example/old")
-	assertAccount(t, e, owner.Uploader.Token, owner.AccountID, "Old name", "https://qq.example/old")
+	assertAccount(t, e, owner.UserSession.Token, owner.AccountID, "Old name", "https://qq.example/old")
 
 	status, replacement, payload := e.redeem(t, ready.SessionID, restricted, "account-grant", 1)
 	if status != http.StatusOK {
@@ -45,22 +52,14 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 		t.Fatalf("R upload = %d: %s, want 401 credential_invalid", status, payload)
 	}
 
-	e.qq.Accept("update", identity.Identity{AppID: "qq-app", OpenID: "owner",
-		Profile: &identity.DisplayProfile{Nickname: "New name", AvatarURL: "https://qq.example/new"}})
-	status, payload = e.post(t, "/v1/auth/qq", `{"deviceName":"Test Sender","qqCode":"update","senderId":"`+owner.SenderID+`"}`, "")
-	if status != http.StatusOK {
-		t.Fatalf("restore = %d: %s", status, payload)
-	}
 	var restored bundle
-	if err := json.Unmarshal(payload, &restored); err != nil {
-		t.Fatal(err)
-	}
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderQQ, AppID: "qq-app", OpenID: "owner"}, &owner.SenderID, &restored)
 	if restored.AccountID != owner.AccountID || restored.SenderID != owner.SenderID {
 		t.Fatal("restore replaced device identity")
 	}
-	assertAccountRejected(t, e, owner.Uploader.Token)
-	assertAccount(t, e, replacement.ReceiverToken, owner.AccountID, "New name", "https://qq.example/new")
-	assertAccount(t, e, restored.Uploader.Token, owner.AccountID, "New name", "https://qq.example/new")
+	assertAccountRejected(t, e, owner.UserSession.Token)
+	assertAccount(t, e, replacement.ReceiverToken, owner.AccountID, "Old name", "https://qq.example/old")
+	assertAccount(t, e, restored.UserSession.Token, owner.AccountID, "Old name", "https://qq.example/old")
 	status, associations, payload := e.listOwnReceivers(t, restored.UserSession.Token)
 	if status != http.StatusOK || len(associations) != 1 || associations[0].PairingID != ready.PairingID || associations[0].Presence != "offline" {
 		t.Fatalf("lookup/login changed Pairing or presence: %d %+v: %s", status, associations, payload)
@@ -90,5 +89,95 @@ func assertAccountRejected(t *testing.T, e *environment, credential string) {
 	status, payload := e.request(t, http.MethodGet, "/v1/self/account", "", credential)
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("rejected Account credential = %d: %s", status, payload)
+	}
+}
+
+func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
+	e := start(t)
+	const openID = "disabled-account"
+	owner := e.sender(t, "owner", openID)
+	active, issued := e.paired(t, owner, "Retained Receiver")
+	connection := receiverConnected(t, e, issued.ReceiverToken)
+	pending, grant := e.readySession(t, owner)
+	pendingSocket := e.dial(t, pending.SessionID, grant)
+	var initial protocol.PairingState
+	readFrame(t, pendingSocket, &initial)
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	challenge, err := harness.LoginChallenge(t.Context(), e.service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiry := time.Now().Truncate(time.Second).Add(2 * time.Second)
+	proof := e.casdoor.IDToken(t, subject, challenge.Nonce, map[string]any{"exp": expiry.Unix()})
+	body, err := json.Marshal(httpidentity.LoginCompleteRequest{
+		ContextID: challenge.ContextID, IDToken: proof, DeviceName: "Restored Sender", SenderID: &owner.SenderID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.casdoor.StatusFault.Store("disabled")
+	e.casdoor.StatusReplyAfter.Store(expiry.Add(100 * time.Millisecond).UnixNano())
+	if status, _ := e.post(t, harness.LoginPath, string(body), ""); status != http.StatusUnauthorized {
+		t.Fatalf("inactive Account login returned %d", status)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err := connection.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("inactive Account's Receiver did not get a policy close: %v", err)
+	}
+	var canceled protocol.PairingState
+	readFrame(t, pendingSocket, &canceled)
+	if canceled.Session.State != "canceled" {
+		t.Fatalf("Pairing Socket read state %q, want canceled", canceled.Session.State)
+	}
+	if _, _, err := pendingSocket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("canceled Pairing Socket did not get a policy close: %v", err)
+	}
+	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+	assertAccountRejected(t, e, owner.UserSession.Token)
+	if status, _, _ := e.redeem(t, pending.SessionID, grant, "disabled-grant", 0); status != http.StatusGone {
+		t.Fatalf("inactive Account's outstanding issuance grant returned %d", status)
+	}
+
+	if owner.Refresh.Token == "" {
+		t.Fatal("Sender login did not issue F")
+	}
+	refresh, err := json.Marshal(httpidentity.RefreshRequest{
+		RefreshToken: owner.Refresh.Token, OperationID: "disabled-account-renewal",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshStatus, refreshBody := e.post(t, "/v1/auth/refresh", string(refresh), "")
+	if refreshStatus != http.StatusUnauthorized {
+		t.Fatalf("refresh with disabled Account's original F returned %d, want 401", refreshStatus)
+	}
+	if code := decodeProblem(t, refreshBody).Code; code != "credential_revoked" {
+		t.Fatalf("refresh with disabled Account's original F returned %q, want credential_revoked", code)
+	}
+	var result bundle
+	if err := json.Unmarshal(refreshBody, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Refresh.Token != "" || result.UserSession.Token != "" || result.Uploader.Token != "" {
+		t.Fatal("refresh refusal contained a new credential bundle")
+	}
+
+	e.casdoor.StatusFault.Store("")
+	activeProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &owner.SenderID)
+	status, response := e.post(t, harness.LoginPath, activeProof, "")
+	var restored bundle
+	if err := json.Unmarshal(response, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusOK || restored.AccountID != owner.AccountID || restored.SenderID != owner.SenderID {
+		t.Fatal("reactivation did not restore the saved Sender")
+	}
+	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+	assertAccountRejected(t, e, owner.UserSession.Token)
+	status, associations, _ := e.listOwnReceivers(t, restored.UserSession.Token)
+	if status != http.StatusOK || !slices.ContainsFunc(associations, func(item associationView) bool { return item.PairingID == active.PairingID }) {
+		t.Fatal("disablement changed the established Pairing")
 	}
 }

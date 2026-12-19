@@ -49,7 +49,10 @@ func TestSessionStateEndsTheChannelWithTheMeaningItCarries(t *testing.T) {
 				}
 				socket.SetReadLimit(maxFrameBytes)
 				connection := NewConnection(socket, test.view.SessionID, pairing.SideReceiver, nil)
-				hub.Subscribe(connection)
+				if err := hub.Subscribe(connection, nil); err != nil {
+					connection.Close(closeGoingAway)
+					return
+				}
 				close(accepted)
 				connection.Serve(request.Context(), func([]byte) error { return nil })
 				hub.Unsubscribe(connection)

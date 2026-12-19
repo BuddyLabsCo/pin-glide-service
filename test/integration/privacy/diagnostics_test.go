@@ -4,7 +4,7 @@
 // outcomes an operator correlates, the table-level retention policies, and the
 // secrets that must reach neither PostgreSQL nor service logs. It runs HTTP and
 // real WSS requests against the composed service over a disposable real
-// PostgreSQL and a fake WeChat boundary.
+// PostgreSQL and a fake Casdoor boundary.
 package privacy_test
 
 import (
@@ -20,11 +20,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
-	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
-	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
+	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
@@ -54,8 +54,7 @@ var relayedCanary = base64.StdEncoding.EncodeToString([]byte(ciphertextCanary + 
 // service log output a test inspects.
 type environment struct {
 	service     *harness.Service
-	provider    *wechatfake.Fake
-	qq          *qqfake.Fake
+	casdoor     *fakecasdoor.Fake
 	pool        *sql.DB
 	databaseURL string
 	logs        *safeLogBuffer
@@ -78,16 +77,14 @@ func start(t *testing.T) *environment {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	provider := wechatfake.New()
-	qqProvider := qqfake.New()
 	logs := &safeLogBuffer{}
 	t.Cleanup(logs.close)
+	casdoor := fakecasdoor.New(t)
+	deps := api.Dependencies{Logger: observability.NewLogger(logs, "integration")}
+	casdoor.Configure(t, &deps)
 	return &environment{
-		service: harness.StartProvidersLogging(t, postgres.DSN,
-			[]identity.Provider{provider, qqProvider}, nil,
-			observability.NewLogger(logs, "integration")),
-		provider:    provider,
-		qq:          qqProvider,
+		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
+		casdoor:     casdoor,
 		pool:        pool,
 		databaseURL: postgres.DSN,
 		logs:        logs,
@@ -146,19 +143,10 @@ type problem struct {
 
 // sender registers one installation and returns the credential bundle its
 // holder uses.
-func (e *environment) sender(t *testing.T, code, openID string) bundle {
+func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-
-	status, payload := e.request(t, http.MethodPost, "/v1/auth/wechat",
-		`{"deviceName":"Test Sender","wechatCode":"`+code+`"}`, "")
-	if status != http.StatusOK {
-		t.Fatalf("login status = %d: %s", status, payload)
-	}
 	var issued bundle
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode credential bundle: %v: %s", err, payload)
-	}
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{OpenID: openID}, nil, &issued)
 	return issued
 }
 
@@ -309,8 +297,8 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 	// A body the transport cannot read fails before any business work, so its
 	// record is the status alone, and the answer to it must not echo the body
 	// the caller sent.
-	status, malformedPayload := environment.request(t, http.MethodPost, "/v1/auth/wechat",
-		`{"deviceName":"Test Sender","wechatCode":"`+wechatCodeCanary+`"`, "")
+	status, malformedPayload := environment.request(t, http.MethodPost, harness.LoginPath,
+		`{"deviceName":"Test Sender","idToken":"`+canaryCode+`"`, "")
 	if status != http.StatusBadRequest {
 		t.Fatalf("malformed login status = %d, want %d", status, http.StatusBadRequest)
 	}
@@ -319,10 +307,12 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 		t.Fatalf("decode malformed-login problem: %v", err)
 	}
 
-	// An authorization the provider cannot verify, carrying the synthetic code
-	// and OTP this test must never see again.
-	status, rejectedPayload := environment.request(t, http.MethodPost, "/v1/auth/wechat",
-		`{"deviceName":"Test Sender","wechatCode":"`+wechatCodeCanary+`"}`, "")
+	challenge, err := harness.LoginChallenge(t.Context(), environment.service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, rejectedPayload := environment.request(t, http.MethodPost, harness.LoginPath,
+		fmt.Sprintf(`{"deviceName":"Test Sender","idToken":%q,"contextId":%q}`, canaryCode, challenge.ContextID), "")
 	if status != http.StatusUnauthorized {
 		t.Fatalf("rejected login status = %d: %s", status, rejectedPayload)
 	}
@@ -331,37 +321,16 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 		t.Fatalf("decode rejected-login problem: %v: %s", err, rejectedPayload)
 	}
 
-	// A provider that fails rather than rejects the identity. The failure cause
-	// carries no credential of its own, so the record of it can only be safe.
-	environment.provider.Fail(canaryCode, fmt.Errorf("%w: %s provider outage",
-		identity.ErrIdentityProvider, providerCanary))
-	status, failedPayload := environment.request(t, http.MethodPost, "/v1/auth/wechat",
-		`{"deviceName":"Test Sender","wechatCode":"`+canaryCode+`"}`, "")
-	if status != http.StatusBadGateway {
+	proof := environment.casdoor.IDToken(t, fakecasdoor.Subject, challenge.Nonce, nil)
+	environment.casdoor.StatusFault.Store("unavailable")
+	status, failedPayload := environment.request(t, http.MethodPost, harness.LoginPath,
+		fmt.Sprintf(`{"deviceName":"Test Sender","idToken":%q,"contextId":%q}`, proof, challenge.ContextID), "")
+	if status != http.StatusServiceUnavailable {
 		t.Fatalf("provider-failure status = %d: %s", status, failedPayload)
 	}
 	var failed problem
 	if err := json.Unmarshal(failedPayload, &failed); err != nil {
 		t.Fatalf("decode provider-failure problem: %v: %s", err, failedPayload)
-	}
-
-	// QQ uses the same safe diagnostics mapping for a rejected code and a
-	// provider failure.
-	status, rejectedQQPayload := environment.request(t, http.MethodPost, "/v1/auth/qq",
-		`{"deviceName":"Test Sender","qqCode":"`+qqCodeCanary+`"}`, "")
-	if status != http.StatusUnauthorized {
-		t.Fatalf("rejected QQ login status = %d: %s", status, rejectedQQPayload)
-	}
-	environment.qq.Fail(canaryCode, fmt.Errorf("%w: %s QQ provider outage",
-		identity.ErrIdentityProvider, providerCanary))
-	status, failedQQPayload := environment.request(t, http.MethodPost, "/v1/auth/qq",
-		`{"deviceName":"Test Sender","qqCode":"`+canaryCode+`"}`, "")
-	if status != http.StatusBadGateway {
-		t.Fatalf("QQ provider-failure status = %d: %s", status, failedQQPayload)
-	}
-	var failedQQ problem
-	if err := json.Unmarshal(failedQQPayload, &failedQQ); err != nil {
-		t.Fatalf("decode QQ provider-failure problem: %v: %s", err, failedQQPayload)
 	}
 
 	// A credential the service rejects exercises the same surface with the
@@ -376,9 +345,7 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 	// its caller sent.
 	refuseSecrets(t, "the malformed-request error", string(malformedPayload))
 	refuseSecrets(t, "the rejected-login error", string(rejectedPayload))
-	refuseSecrets(t, "the rejected-QQ-login error", string(rejectedQQPayload))
 	refuseSecrets(t, "the provider-failure error", string(failedPayload))
-	refuseSecrets(t, "the QQ provider-failure error", string(failedQQPayload))
 	refuseSecrets(t, "the rejected-credential error", string(credentialPayload))
 
 	environment.stopped(t)
@@ -391,8 +358,8 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 	if record.kind != "http" || !record.method.Valid || record.method.String != http.MethodPost {
 		t.Errorf("failed request record = %+v, want one HTTP POST", record)
 	}
-	if !record.code.Valid || record.code.Int64 != http.StatusBadGateway {
-		t.Errorf("failed request record = %+v, want status %d", record, http.StatusBadGateway)
+	if !record.code.Valid || record.code.Int64 != http.StatusServiceUnavailable {
+		t.Errorf("failed request record = %+v, want status %d", record, http.StatusServiceUnavailable)
 	}
 	if !record.durationMS.Valid || record.durationMS.Int64 < 0 {
 		t.Errorf("failed request record = %+v, want a whole millisecond duration", record)
@@ -411,11 +378,6 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 	if len(environment.diagnostics(t, rejected.RequestID)) != 1 {
 		t.Errorf("the rejected authorization kept no record of its own")
 	}
-	if qqRecord := environment.diagnostics(t, failedQQ.RequestID); len(qqRecord) != 1 {
-		t.Errorf("the QQ provider failure kept %d records, want 1", len(qqRecord))
-	} else if !qqRecord[0].code.Valid || qqRecord[0].code.Int64 != http.StatusBadGateway {
-		t.Errorf("QQ provider-failure record = %+v, want status %d", qqRecord[0], http.StatusBadGateway)
-	}
 
 	stored := environment.storedText(t)
 	if stored == "" {
@@ -423,4 +385,11 @@ func TestHTTPDiagnosticsCarryOnlySafeOutcomes(t *testing.T) {
 	}
 	refuseSecrets(t, "service rows", stored)
 	refuseSecrets(t, "service logs", environment.logs.String())
+	for _, surface := range []string{stored, environment.logs.String(), string(failedPayload)} {
+		for _, secret := range []string{proof, challenge.Nonce, fakecasdoor.ClientSecret} {
+			if strings.Contains(surface, secret) {
+				t.Fatal("login diagnostics or response exposed signed proof, nonce or client secret")
+			}
+		}
+	}
 }

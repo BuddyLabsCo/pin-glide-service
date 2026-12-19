@@ -126,10 +126,10 @@ components:
           type: string
         uploader:
           $ref: "#/components/schemas/IssuedCredential"
-          description: Upload and model-credential access sent in the Authorization header, valid for three hours
+          description: Message upload and result access sent in the Authorization header, valid for three hours
         userSession:
           $ref: "#/components/schemas/IssuedCredential"
-          description: Management credential sent in the Authorization header, valid for three hours
+          description: Management access sent in the Authorization header, valid for three hours
       required:
         - accountId
         - senderId
@@ -255,6 +255,33 @@ components:
         - clientId
         - discoveryUrl
       type: object
+    LoginCompleteRequest:
+      additionalProperties: false
+      properties:
+        contextId:
+          description: Context ID issued by login initialization
+          maxLength: 128
+          minLength: 1
+          type: string
+        deviceName:
+          description: Device name, trimmed and validated as 1 to 64 Unicode characters
+          minLength: 1
+          type: string
+        idToken:
+          description: Signed Casdoor ID token for the login context
+          maxLength: 65536
+          minLength: 1
+          type: string
+        senderId:
+          description: Saved Sender ID. Omit to register a new installation.
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+        - contextId
+        - idToken
+        - deviceName
+      type: object
     LogoutRequest:
       additionalProperties: false
       properties:
@@ -285,159 +312,6 @@ components:
       required:
         - messageId
         - deliveries
-      type: object
-    ModelConfiguration:
-      additionalProperties: false
-      properties:
-        baseUrl:
-          description: Workspace-specific OpenAI-compatible base URL the Sender appends /chat/completions to
-          type: string
-        inference:
-          $ref: "#/components/schemas/ModelInference"
-          description: Inference settings the Sender sends to the provider unchanged
-        provider:
-          description: The only model provider the adopted profile permits
-          enum:
-            - bailian
-          type: string
-        region:
-          description: The adopted provider region; the service never switches it implicitly
-          enum:
-            - cn-beijing
-          type: string
-      required:
-        - provider
-        - region
-        - baseUrl
-        - inference
-      type: object
-    ModelCredential:
-      additionalProperties: false
-      properties:
-        configuration:
-          $ref: "#/components/schemas/ModelConfiguration"
-          description: The one configuration snapshot this credential belongs to
-        credential:
-          $ref: "#/components/schemas/ModelProviderKey"
-          description: Temporary provider credential the Sender calls Bailian with directly
-      required:
-        - credential
-        - configuration
-      type: object
-    ModelInference:
-      additionalProperties: false
-      properties:
-        enable_thinking:
-          description: "Always false: thinking is disabled explicitly rather than by a prompt instruction"
-          type: boolean
-        model:
-          description: Model ID to request; the parent key is restricted to it
-          type: string
-        response_format:
-          $ref: "#/components/schemas/ModelResponseFormat"
-          description: Strict JSON Schema the provider must satisfy
-      required:
-        - model
-        - enable_thinking
-        - response_format
-      type: object
-    ModelOTPField:
-      additionalProperties: false
-      properties:
-        type:
-          description: Nullable string; null means no OTP was found
-          items:
-            enum:
-              - string
-              - "null"
-            type: string
-          type:
-            - array
-            - "null"
-      required:
-        - type
-      type: object
-    ModelOTPProperties:
-      additionalProperties: false
-      properties:
-        otp:
-          $ref: "#/components/schemas/ModelOTPField"
-          description: The extracted OTP, or null when the message holds none
-      required:
-        - otp
-      type: object
-    ModelOTPSchema:
-      additionalProperties: false
-      properties:
-        additionalProperties:
-          description: Whether properties outside this schema are allowed
-          type: boolean
-        properties:
-          $ref: "#/components/schemas/ModelOTPProperties"
-          description: The only property the result may carry
-        required:
-          description: Properties the result must carry
-          items:
-            type: string
-          type:
-            - array
-            - "null"
-        type:
-          description: The result is one JSON object
-          enum:
-            - object
-          type: string
-      required:
-        - type
-        - properties
-        - required
-        - additionalProperties
-      type: object
-    ModelProviderKey:
-      additionalProperties: false
-      properties:
-        apiKey:
-          description: Raw temporary Bailian API key; send it only to the provider, never to this service
-          type: string
-        expiresAt:
-          description: When the provider itself expires this key, in RFC 3339 UTC
-          format: date-time
-          type: string
-      required:
-        - apiKey
-        - expiresAt
-      type: object
-    ModelResponseFormat:
-      additionalProperties: false
-      properties:
-        json_schema:
-          $ref: "#/components/schemas/ModelResponseSchema"
-          description: The named schema and its enforcement
-        type:
-          description: Structured-output mode
-          enum:
-            - json_schema
-          type: string
-      required:
-        - type
-        - json_schema
-      type: object
-    ModelResponseSchema:
-      additionalProperties: false
-      properties:
-        name:
-          description: Schema name reported by the provider
-          type: string
-        schema:
-          $ref: "#/components/schemas/ModelOTPSchema"
-          description: The extraction schema itself
-        strict:
-          description: Whether the provider must satisfy the schema exactly
-          type: boolean
-      required:
-        - name
-        - strict
-        - schema
       type: object
     PairingAlias:
       additionalProperties: false
@@ -548,26 +422,6 @@ components:
         - code
         - requestId
       type: object
-    QQLoginRequest:
-      additionalProperties: false
-      properties:
-        deviceName:
-          description: Client-supplied device name; trimmed before validating 1 to 64 Unicode characters; required on both creation and restoration
-          minLength: 1
-          type: string
-        qqCode:
-          description: Fresh single-use QQ authorization code obtained by the Android client
-          maxLength: 512
-          minLength: 1
-          type: string
-        senderId:
-          description: Saved Sender ID to restore; omit it to register this installation as a new Sender
-          maxLength: 128
-          type: string
-      required:
-        - deviceName
-        - qqCode
-      type: object
     ReceiverAssociation:
       additionalProperties: false
       properties:
@@ -647,10 +501,10 @@ components:
           type: string
         uploader:
           $ref: "#/components/schemas/IssuedCredential"
-          description: Upload and model-credential access sent in the Authorization header, valid for three hours
+          description: Message upload and result access sent in the Authorization header, valid for three hours
         userSession:
           $ref: "#/components/schemas/IssuedCredential"
-          description: Management credential sent in the Authorization header, valid for three hours
+          description: Management access sent in the Authorization header, valid for three hours
       required:
         - operationId
         - attempt
@@ -841,26 +695,6 @@ components:
         - index
         - status
       type: object
-    WeChatLoginRequest:
-      additionalProperties: false
-      properties:
-        deviceName:
-          description: Client-supplied device name; trimmed before validating 1 to 64 Unicode characters; required on both creation and restoration
-          minLength: 1
-          type: string
-        senderId:
-          description: Saved Sender ID to restore; omit it to register this installation as a new Sender
-          maxLength: 128
-          type: string
-        wechatCode:
-          description: Fresh single-use WeChat authorization code obtained by the Android client
-          maxLength: 512
-          minLength: 1
-          type: string
-      required:
-        - deviceName
-        - wechatCode
-      type: object
     WeChatProofRequest:
       additionalProperties: false
       properties:
@@ -963,75 +797,6 @@ paths:
       summary: Revoke the Sender's service access
       tags:
         - identity
-  /v1/auth/qq:
-    post:
-      description: Verifies a fresh QQ authorization code through the mobile server-side flow, maps the provider-verified OpenID to its QQ Account and creates or restores this installation's Sender registration, replacing that Sender's previous credential family. Omitting senderId registers a new Sender; supplying one restores only an owned active registration and updates its deviceName. deviceName is required for every login, trimmed and validated as 1 to 64 Unicode characters; invalid names report 422 validation_failed before any mutation. Older clients must update to supply this field. Uses the exchanged token to cache authorized nickname and QQ avatar data for GET /v1/self/account. The mobile SDK authorization must include profile access (get_simple_userinfo), and the configured AppID and user must permit get_user_info. Profile-fetch failure preserves known values and does not fail login; an uncached Account has null display fields. Provider tokens are never persisted. Failures report 401 qq_authorization_invalid, 404 resource_not_found for an unknown or foreign senderId, 409 device_registration_revoked for a permanently revoked one, 502 identity_provider_error or 503 service_unavailable. Raw M, U and F credentials are returned only to this holder and the response is never cacheable.
-      operationId: PostAuthQQ
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/QQLoginRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CredentialBundle"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Request
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unauthorized
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Not Found
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Internal Server Error
-        "502":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Gateway
-        "503":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Service Unavailable
-      security: []
-      summary: Verify QQ login and issue Sender credentials
-      tags:
-        - identity
   /v1/auth/refresh:
     post:
       description: Rotates the Sender's userSession, uploader and refresh credentials through one operation ID and its attempt number. The client persists that operation ID with the current bundle before it sends it, keeps one single-flight renewal at a time, stores a returned bundle atomically in secure storage, and discards a response that belongs to an inactive local login or logout generation. Attempt 0 is the original request and attempt 1 its one permitted retransmission of an uncertain outcome; either can commit first, and the service never replays a lost response. A recorded attempt equal to or higher than the submitted one reports 409 operation_superseded without issuing or revoking anything. A higher attempt of the recorded operation recovers one lost response only while the consumed token is that operation's recorded predecessor, inside a 30-second overlap and before that token's original expiry, and receives a freshly minted bundle. A higher attempt that presents a credential no operation has consumed is not that operation's retransmission and reports 409 operation_mismatch without issuing or revoking anything. Any other use of a consumed token reports 401 refresh_reuse_detected and revokes only that Sender's family, so unknown or expired tokens never revoke anything. A retained credential identifying a permanently closed Sender registration reports 409 device_registration_revoked before credential expiry, scope or revocation; a revoked credential of an active registration still reports 401 credential_revoked. Existing userSession and uploader tokens keep their original expiry during ordinary rotation. Raw credentials appear only in this response, which is never cacheable.
@@ -1087,75 +852,6 @@ paths:
           description: Service Unavailable
       security: []
       summary: Rotate the Sender credential bundle
-      tags:
-        - identity
-  /v1/auth/wechat:
-    post:
-      description: Verifies a fresh WeChat authorization code, maps it to its Account and creates or restores this installation's Sender registration, replacing that Sender's previous credential family. Omitting senderId registers a new Sender; supplying one restores only an owned active registration and updates its deviceName. deviceName is required for every login, trimmed and validated as 1 to 64 Unicode characters; invalid names report 422 validation_failed before any mutation. Older clients must update to supply this field. Failures report 401 wechat_authorization_invalid, 404 resource_not_found for an unknown or foreign senderId, 409 device_registration_revoked for a permanently revoked one, 502 identity_provider_error or 503 service_unavailable. Raw M, U and F credentials are returned only to this holder and the response is never cacheable.
-      operationId: PostAuthWechat
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WeChatLoginRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CredentialBundle"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Request
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unauthorized
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Not Found
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Internal Server Error
-        "502":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Gateway
-        "503":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Service Unavailable
-      security: []
-      summary: Verify WeChat login and issue Sender credentials
       tags:
         - identity
   /v1/devices/{id}/revoke:
@@ -1360,15 +1056,9 @@ paths:
         - delivery
   /v1/model/credentials:
     post:
-      description: "Issues one short-lived Bailian temporary API key together with the enabled model configuration snapshot it belongs to, so the Sender can call the configured model directly. Upload authority is required: an absent credential reports 401 credential_missing, and invalidated upload authority mints nothing: an unknown or wrongly scoped credential, and one an earlier logout, fresh login or family-reuse revocation invalidated, report 401 credential_invalid; an expired one reports 401 credential_expired; and one whose Sender registration an owner permanently closed reports 409 device_registration_revoked. The service cannot revoke a key it already issued, so invalidation stops new issuance and leaves issued keys to their provider lifetime. The configuration is read as one snapshot and the provider is called outside any database transaction, so the returned configuration is the one the credential was issued for. The service requests a 600-second lifetime and reports the provider's actual expiry converted to RFC 3339 UTC; the Sender caches the credential until that expiry and requests another afterwards. The configuration states the workspace-specific Beijing base URL, the enabled row's model (the adopted default is `qwen3.7-flash`), text-only OpenAI-compatible chat completions with `enable_thinking` explicitly false, and a strict JSON Schema result with one required nullable-string `otp` and no additional properties. The Sender's SMS prompt, the inference call, credential caching, output-field validation, OTP membership in the original SMS and the decision not to upload an absent or invalid OTP all stay on the Sender: the service never sees SMS text, an OTP or inferred output, and it does not fall back to unconstrained JSON Object output or another provider. Failures report 401 credential_missing, credential_invalid, credential_expired, 409 device_registration_revoked for a permanently closed Sender registration, 502 model_provider_error when the provider cannot be reached or answers unusably, 503 model_configuration_unavailable when no enabled configuration exists, or 503 service_unavailable. This response carries the raw temporary credential and is never cacheable."
+      description: Model-key issuance is reserved for paired Receiver authorization. This release declines all requests before contacting Bailian. Sender management, upload and refresh credentials carry no model authority. An absent credential returns 401 credential_missing; a credential without model authority returns 401 credential_invalid. An expired management credential returns 401 credential_expired and a permanently closed Sender registration returns 409 device_registration_revoked.
       operationId: PostModelCredentials
       responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ModelCredential"
-          description: OK
         "401":
           content:
             application/problem+json:
@@ -1387,12 +1077,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Internal Server Error
-        "502":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Bad Gateway
         "503":
           content:
             application/problem+json:
@@ -1401,7 +1085,7 @@ paths:
           description: Service Unavailable
       security:
         - bearerAuth: []
-      summary: Issue a temporary Bailian credential with its configuration
+      summary: Check access to temporary model credentials
       tags:
         - model
   /v1/pairing-sessions:
@@ -1747,7 +1431,7 @@ paths:
         - pairing
   /v1/self/account:
     get:
-      description: Accepts a Sender U credential or an active current-generation Receiver R credential in the Bearer Authorization header. M, F and restricted Pairing credentials are not accepted. Resolves the Account entirely from the validated credential; no caller-selected Account ID is accepted. Returns accountId and the shared cached nickname/avatarUrl, with null display fields for Accounts without a cached profile, including existing WeChat Accounts. Reads never call QQ, refresh or write profiles, consume Receiver issuance grants, or change connections or presence, regardless of cache age. A later successful QQ login updates the shared cache; profile-provider failures preserve known values. Failures report 401 credential_missing, credential_invalid (including revoked or superseded R and wrong scopes), or credential_expired, 409 device_registration_revoked for a permanently revoked Sender, and 503 service_unavailable. Responses are never cacheable.
+      description: Accepts a Sender M credential or an active current-generation Receiver R credential in the Bearer Authorization header. U, F and restricted Pairing credentials are not accepted. Resolves the Account entirely from the validated credential; no caller-selected Account ID is accepted. Returns accountId and the shared cached nickname/avatarUrl, with null display fields for Accounts without a cached profile, including existing WeChat Accounts. Reads never call QQ, refresh or write profiles, consume Receiver issuance grants, or change connections or presence, regardless of cache age. Only legacy Accounts can have stored display fields. Failures report 401 credential_missing, credential_invalid (including revoked or superseded R and wrong scopes), or credential_expired, 409 device_registration_revoked for a permanently revoked Sender, and 503 service_unavailable. Responses are never cacheable.
       operationId: GetSelfAccount
       responses:
         "200":
@@ -1986,6 +1670,69 @@ paths:
       security:
         - bearerAuth: []
       summary: List the Account's unrevoked Sender registrations
+      tags:
+        - identity
+  /v2/auth/login/complete:
+    post:
+      description: Verifies a signed Casdoor ID token and confirms active status in the configured Organization. Consumes the context and issues credentials atomically. Omit senderId to register a new Sender. An owned active Sender keeps its registration and Pairings and gets a replacement credential family. Start a new login if the response is lost. The response is never cacheable.
+      operationId: PostAuthLoginComplete
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginCompleteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialBundle"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security: []
+      summary: Complete Sender browser sign-in
       tags:
         - identity
   /v2/auth/login/init:

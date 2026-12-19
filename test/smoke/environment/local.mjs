@@ -1,10 +1,6 @@
 import { runProcess } from '../support/commands.mjs';
 import { withFailureJoiningCleanup } from '../support/cleanup.mjs';
 import { databaseConfigurationFactsQuery } from './database-facts.mjs';
-import {
-  withBailianConnectivityFault,
-  withInvalidBailianKey,
-} from './provider-faults.mjs';
 import { quote } from '../support/shell.mjs';
 
 const repository = 'BuddyLabsCo/pin-glide-service';
@@ -37,8 +33,6 @@ export class LocalEnvironment {
     this.target = target;
     this.run = run;
     this.inheritedEnvironment = inheritedEnvironment;
-    this.preservedApiLogs = [];
-    this.smokeStartedAt = null;
     this.sudo = 'sudo -n env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES';
     this.compose = [
       this.sudo,
@@ -157,14 +151,6 @@ export class LocalEnvironment {
 
   startApi() {
     return this.exec(`${this.compose} up -d --no-deps --wait api`, { timeoutMs: 180_000 });
-  }
-
-  async withInvalidBailianKey(callback) {
-    return withInvalidBailianKey(this, callback);
-  }
-
-  async withBailianConnectivityFault(workspaceID, callback, options) {
-    return withBailianConnectivityFault(this, workspaceID, callback, options);
   }
 
   async createStoppedSnapshot(version, { afterStop } = {}) {
@@ -358,40 +344,13 @@ WHERE datname = current_database();
     ].join(' && '), { timeoutMs: 30_000 });
   }
 
-  rawApiLogsSince(since) {
+  apiLogsSince(since) {
     const value = new Date(since);
     if (!Number.isFinite(value.getTime())) throw new Error('Smoke service-log start time is invalid');
     return this.exec(
       `${this.compose} logs --no-color --since ${quote(value.toISOString())} api`,
       { timeoutMs: 30_000 },
     );
-  }
-
-  async preserveApiLogs(since = this.smokeStartedAt) {
-    if (!since) throw new Error('Smoke service-log start time is unavailable');
-    const result = await this.rawApiLogsSince(since);
-    this.preservedApiLogs.push({
-      since: new Date(since).toISOString(),
-      stdout: result?.stdout || '',
-      stderr: result?.stderr || '',
-    });
-  }
-
-  async apiLogsSince(since) {
-    const value = new Date(since);
-    if (!Number.isFinite(value.getTime())) throw new Error('Smoke service-log start time is invalid');
-    const current = await this.rawApiLogsSince(since);
-    const preserved = this.preservedApiLogs.filter(
-      entry => Date.parse(entry.since) >= value.getTime(),
-    );
-    return {
-      stdout: [...preserved.map(entry => entry.stdout), current?.stdout || '']
-        .filter(Boolean)
-        .join('\n'),
-      stderr: [...preserved.map(entry => entry.stderr), current?.stderr || '']
-        .filter(Boolean)
-        .join('\n'),
-    };
   }
 
   scheduledWorkState() {

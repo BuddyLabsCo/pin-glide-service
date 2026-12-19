@@ -303,7 +303,7 @@ func TestAccountSwitchCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 		}()
 		go func() {
 			defer wait.Done()
-			status, payload, err := concurrentLogin(environment,
+			status, payload, err := concurrentLogin(t, environment,
 				fmt.Sprintf(`{"deviceName":"Test Sender","wechatCode":%q,"senderId":%q}`, code, issued.SenderID))
 			loginPayload = payload
 			switch {

@@ -411,7 +411,7 @@ async function main(argv = process.argv.slice(2)) {
     redact: false,
     exclusions: [
       'Business API journeys after installation',
-      'Bailian model issuance covered by the local runner',
+      'Sender model-key refusals covered by the local runner',
       'Real QQ or WeChat authorization',
     ],
   });

@@ -17,11 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	domain "github.com/BuddyLabsCo/pin-glide-service/internal/delivery"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
-	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
+	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
@@ -39,9 +40,9 @@ const (
 // environment is one composed service with its disposable database, faked
 // WeChat and QQ boundaries and registered Senders.
 type environment struct {
+	casdoor     *fakecasdoor.Fake
 	service     *harness.Service
 	provider    *wechatfake.Fake
-	qq          *qqfake.Fake
 	pool        *sql.DB
 	postgres    *harness.Postgres
 	databaseURL string
@@ -66,18 +67,21 @@ func start(t *testing.T) *environment {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	provider, qqProvider := wechatfake.New(), qqfake.New()
+	provider := wechatfake.New()
 	channel := newControlledChannel()
+	casdoor := fakecasdoor.New(t)
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider}}
+	casdoor.Configure(t, &deps)
 	return &environment{
-		service:     harness.StartProviders(t, postgres.DSN, []identity.Provider{provider, qqProvider}, nil),
+		casdoor:     casdoor,
+		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
 		provider:    provider,
-		qq:          qqProvider,
 		pool:        pool,
 		postgres:    postgres,
 		databaseURL: postgres.DSN,
 		channel:     channel,
 		delivery: domain.NewService(pool, channel,
-			domain.NewAuthenticator(identity.NewService(pool, provider, qqProvider))),
+			domain.NewAuthenticator(identity.NewService(pool, provider))),
 	}
 }
 
@@ -101,7 +105,9 @@ func (e *environment) restart(t *testing.T) {
 	if err := e.service.Stop(); err != nil {
 		t.Fatalf("stop the composed service: %v", err)
 	}
-	e.service = harness.StartProviders(t, e.databaseURL, []identity.Provider{e.provider, e.qq}, nil)
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{e.provider}}
+	e.casdoor.Configure(t, &deps)
+	e.service = harness.StartServiceWithDependencies(t, e.databaseURL, deps)
 }
 
 // problem is the decoded RFC 9457 problem detail.
@@ -147,34 +153,10 @@ type deliveryView struct {
 }
 
 // sender logs in one installation and returns its credential bundle.
-func (e *environment) sender(t *testing.T, code, openID string) bundle {
+func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-
-	status, payload := e.request(t, http.MethodPost, "/v1/auth/wechat", `{"deviceName":"Test Sender","wechatCode":"`+code+`"}`, "")
-	if status != http.StatusOK {
-		t.Fatalf("login status = %d: %s", status, payload)
-	}
 	var issued bundle
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode credential bundle: %v: %s", err, payload)
-	}
-	return issued
-}
-
-// qqSender logs in one QQ installation and returns its credential bundle.
-func (e *environment) qqSender(t *testing.T, code, openID string) bundle {
-	t.Helper()
-	e.qq.Accept(code, identity.Identity{AppID: "qq-app", OpenID: openID})
-
-	status, payload := e.request(t, http.MethodPost, "/v1/auth/qq", `{"deviceName":"Test Sender","qqCode":"`+code+`"}`, "")
-	if status != http.StatusOK {
-		t.Fatalf("QQ login status = %d: %s", status, payload)
-	}
-	var issued bundle
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode QQ credential bundle: %v: %s", err, payload)
-	}
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, nil, &issued)
 	return issued
 }
 

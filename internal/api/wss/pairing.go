@@ -84,9 +84,37 @@ func (s *PairingSocket) Serve(writer http.ResponseWriter, request *http.Request,
 	socket.SetReadLimit(maxFrameBytes)
 
 	connection := NewConnection(socket, participant.Session.ID, participant.Side, s.logger)
-	connection.recorder = s.recorder
-	connection.Send(snapshot(participant.Session, now))
-	s.hub.Subscribe(connection)
+	if s.recorder != nil {
+		defer func() {
+			code := int(connection.closeCode.Load())
+			s.recorder.RecordWSS(observability.DiagnosticEvent{
+				RequestID: observability.RequestIDFrom(request.Context()),
+				Subject:   sessionID,
+				Code:      &code,
+			})
+		}()
+	}
+	err = s.hub.Subscribe(connection, func() error {
+		// Recheck the session in case cancellation committed before the upgrade.
+		now := time.Now().UTC()
+		current, err := s.authenticate(request.Context(), sessionID, now)
+		if err != nil {
+			return err
+		}
+		connection.Send(snapshot(current.Session, now))
+		return nil
+	})
+	if err != nil {
+		intent := closePolicy
+		switch {
+		case errors.Is(err, errHubClosed):
+			intent = closeGoingAway
+		case errors.Is(err, pairing.ErrStorageUnavailable):
+			intent = closeInternal
+		}
+		connection.Close(intent)
+		return nil
+	}
 	defer s.hub.Unsubscribe(connection)
 
 	connection.Serve(request.Context(), func(frame []byte) error {
@@ -193,6 +221,8 @@ func (s *PairingSocket) relay(ctx context.Context, sender pairing.Resolved, fram
 // committed change, so a connected peer follows the state without polling or
 // replay.
 func (s *PairingSocket) SessionChanged(sessionID string, view pairing.View) {
+	unlock := s.hub.lockPublication(sessionID)
+	defer unlock()
 	s.hub.SendState(sessionID, protocol.PairingState{
 		Version: protocol.WSSVersion,
 		Type:    "pairing_state",

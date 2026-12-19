@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
-import { removeHostsLine, watchdogBody } from './provider-faults.mjs';
 import { acquireEnvironmentLock } from './local-lock.mjs';
 import { LocalEnvironment } from './local.mjs';
 import { TARGET } from '../harness/target.mjs';
@@ -59,161 +54,6 @@ test('a timed-out lock acquisition kills the child instead of leaking its lock',
   );
   assert.equal(signal, 'SIGKILL');
   assert.equal(child.stdin.destroyed, true);
-});
-
-test('controlled provider faults restore the original Compose environment and network state', async () => {
-  const calls = [];
-  const faultPaths = {
-    environment: '/tmp/pin-glide-smoke-bailian.abc123.env',
-    guard: '/tmp/pin-glide-smoke-bailian-watchdog.abc123',
-    watchdog: '/tmp/pin-glide-smoke-bailian-watchdog.abc123.sh',
-  };
-  const remote = new LocalEnvironment({
-    target: TARGET,
-    run: async (command, args) => {
-      calls.push({ command, script: args.at(-1) });
-      if (args.at(-1).includes('mktemp') && calls.length === 1) {
-        return {
-          stdout: `${faultPaths.environment}|${faultPaths.guard}|${faultPaths.watchdog}\n`,
-          stderr: '',
-        };
-      }
-      if (args.at(-1).includes('docker inspect')) {
-        return {
-          stdout: '["BAILIAN_API_KEY=sk-smoke-invalid-parent-key"]\n',
-          stderr: '',
-        };
-      }
-      return { stdout: '', stderr: '' };
-    },
-  });
-  let preserved = 0;
-  remote.preserveApiLogs = async () => {
-    preserved++;
-  };
-
-  await assert.rejects(
-    () => remote.withInvalidBailianKey(async () => {
-      throw new Error('invalid parent key observed');
-    }),
-    /invalid parent key observed/,
-  );
-  assert.match(calls[0].script, /BAILIAN_API_KEY/);
-  assert.match(calls[0].script, /sudo -n env .*docker compose/);
-  assert.match(calls[0].script, /force-recreate/);
-  assert.match(calls[0].script, /trap cleanup EXIT/);
-  assert.match(calls[0].script, /\/srv\/pin-glide-smoke\/\.env/);
-  assert.match(calls[0].script, /nohup/);
-  assert.match(calls[0].script, /watchdog/);
-  assert.match(calls.at(-1).script, /--env-file/);
-  assert.match(calls.at(-1).script, /\.env/);
-  assert.match(calls.at(-1).script, new RegExp(faultPaths.guard.replaceAll('.', '\\.')));
-  assert.match(calls.at(-1).script, new RegExp(faultPaths.watchdog.replaceAll('.', '\\.')));
-  assert.match(calls.at(-1).script, /rm -f/);
-  assert.match(calls.at(-1).script, /--force-recreate --wait api/);
-  assert.equal(preserved, 2);
-
-  calls.length = 0;
-  await assert.rejects(
-    () => remote.withBailianConnectivityFault('ws-kea2u5v9va6wsdvh', async () => {
-      throw new Error('connectivity fault observed');
-    }, { idleWaitMs: 0 }),
-    /connectivity fault observed/,
-  );
-  assert.equal(calls.length, 2);
-  assert.match(calls[0].script, /\/etc\/hosts/);
-  assert.match(calls[0].script, /ws-kea2u5v9va6wsdvh/);
-  assert.doesNotMatch(calls[0].script, /sed -i/);
-  assert.match(calls.at(-1).script, /\/etc\/hosts/);
-  assert.match(calls.at(-1).script, /pin-glide-smoke-fault/);
-  assert.doesNotMatch(calls.at(-1).script, /sed -i/);
-  assert.equal(preserved, 4);
-});
-
-test('invalid-key verification failure restores the original API environment', async () => {
-  const calls = [];
-  const faultPaths = {
-    environment: '/tmp/pin-glide-smoke-bailian.abc123.env',
-    guard: '/tmp/pin-glide-smoke-bailian-watchdog.abc123',
-    watchdog: '/tmp/pin-glide-smoke-bailian-watchdog.abc123.sh',
-  };
-  let callbackRan = false;
-  const remote = new LocalEnvironment({
-    target: TARGET,
-    run: async (command, args) => {
-      calls.push({ command, script: args.at(-1) });
-      if (calls.length === 1) {
-        return {
-          stdout: `${faultPaths.environment}|${faultPaths.guard}|${faultPaths.watchdog}\n`,
-          stderr: '',
-        };
-      }
-      if (args.at(-1).includes('docker inspect')) {
-        return { stdout: '["BAILIAN_API_KEY=restored"]\n', stderr: '' };
-      }
-      return { stdout: '', stderr: '' };
-    },
-  });
-  remote.preserveApiLogs = async () => {};
-
-  await assert.rejects(
-    () => remote.withInvalidBailianKey(async () => {
-      callbackRan = true;
-    }),
-    /did not reach the running API/,
-  );
-  assert.equal(callbackRan, false);
-  assert.match(calls.at(-1).script, /--env-file/);
-  assert.match(calls.at(-1).script, /force-recreate/);
-});
-
-test('the connectivity cleanup removes only its own marker from a hosts file', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pin-glide-hosts-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const hosts = path.join(directory, 'hosts');
-  fs.writeFileSync(hosts, [
-    '127.0.0.1 localhost',
-    '127.0.0.1 ws-kea2u5v9va6wsdvh.cn-beijing.maas.aliyuncs.com # pin-glide-smoke-fault',
-    '127.0.0.1 unrelated # pin-glide-smoke-fault-other',
-    '',
-  ].join('\n'));
-  const script = removeHostsLine('pin-glide-smoke-fault', hosts);
-  const result = spawnSync('sh', ['-ec', script], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(fs.readFileSync(hosts, 'utf8'), [
-    '127.0.0.1 localhost',
-    '127.0.0.1 unrelated # pin-glide-smoke-fault-other',
-    '',
-  ].join('\n'));
-});
-
-test('the invalid-key watchdog restores the original environment after a crash', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pin-glide-watchdog-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const composeLog = path.join(directory, 'compose.log');
-  const fake = path.join(directory, 'docker');
-  fs.writeFileSync(fake, `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(composeLog)}
-`, { mode: 0o700 });
-  const guard = path.join(directory, 'guard');
-  fs.writeFileSync(guard, '');
-  const body = watchdogBody(
-    { target: TARGET },
-    { attempts: 1, intervalSeconds: 0.05 },
-  ).replaceAll('sudo -n env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES docker compose', JSON.stringify(fake));
-  const script = path.join(directory, 'watchdog.sh');
-  fs.writeFileSync(script, body, { mode: 0o700 });
-  const child = spawn(script, [guard], {
-    stdio: 'ignore',
-    env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
-  });
-  child.unref();
-
-  for (let attempt = 0; attempt < 100 && fs.existsSync(guard); attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  assert.equal(fs.existsSync(guard), false);
-  assert.match(fs.readFileSync(composeLog, 'utf8'), /--env-file \/?srv\/pin-glide-smoke\/\.env/);
 });
 
 test('local SQL is sent through stdin and never embedded in the shell command', async () => {
@@ -325,20 +165,6 @@ test('service logs are bounded to the run window without reading the deployment 
   assert.match(calls[0].args.at(-1), /--since '2026-10-21T04:00:00\.000Z'/);
   assert.match(calls[0].args.at(-1), / api$/);
   assert.doesNotMatch(calls[0].args.at(-1), /(?:cat|sed|source).*\.env/);
-});
-
-test('preserved service logs remain scannable after the API container is replaced', async () => {
-  const startedAt = '2026-10-21T04:00:00.000Z';
-  let current = 'first container\n';
-  const remote = new LocalEnvironment({
-    target: TARGET,
-    run: async () => ({ stdout: current, stderr: '' }),
-  });
-  remote.smokeStartedAt = startedAt;
-  await remote.preserveApiLogs();
-  current = 'second container\n';
-  const logs = await remote.apiLogsSince(startedAt);
-  assert.equal(logs.stdout, 'first container\n\nsecond container\n');
 });
 
 test('the external-writer guard excludes only the snapshot dump connection', async () => {

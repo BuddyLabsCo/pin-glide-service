@@ -386,7 +386,7 @@ func TestLogoutCannotDisturbAFreshlyAuthenticatedFamily(t *testing.T) {
 	}()
 	go func() {
 		defer wait.Done()
-		status, payload, err := concurrentLogin(environment,
+		status, payload, err := concurrentLogin(t, environment,
 			`{"deviceName":"Test Sender","wechatCode":"code-racing","senderId":"`+racing.SenderID+`"}`)
 		loginPayload = payload
 		switch {

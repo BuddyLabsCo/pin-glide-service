@@ -104,7 +104,7 @@ func revokeReceiverRegistration(ctx context.Context, tx *sql.Tx, receiverID, own
 	// The credential rows are locked before the registration row, the order
 	// admission and the final commit take them in, so a possession arriving at
 	// the same moment waits here instead of deadlocking with this closure.
-	if _, err := tx.ExecContext(ctx, revokeReceiverCredentialsSQL, receiverID, now); err != nil {
+	if err := revokeReceiverCredentials(ctx, tx, receiverID, now); err != nil {
 		return nil, err
 	}
 	account, state, err := lockRegistration(ctx, tx, receiverID)
@@ -133,4 +133,44 @@ func revokeReceiverRegistration(ctx context.Context, tx *sql.Tx, receiverID, own
 		return nil, err
 	}
 	return canceled, nil
+}
+
+func accountReceiverIDs(ctx context.Context, tx *sql.Tx, accountID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT id FROM pin_glide.identity_receiver_registrations WHERE account_id = $1 ORDER BY id`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func lockAccountGrants(ctx context.Context, tx *sql.Tx, accountID string) ([]lockedReservation, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT id, COALESCE(pending_pairing_id, '') FROM pin_glide.pairing_sessions
+WHERE (receiver_id IN (SELECT id FROM pin_glide.identity_receiver_registrations WHERE account_id = $1)
+   OR authorized_sender_id IN (SELECT id FROM pin_glide.identity_sender_registrations WHERE account_id = $1))
+  AND state IN ('awaiting_authorization', 'awaiting_confirmation', 'credential_ready', 'credential_issued')
+ORDER BY id FOR UPDATE`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var grants []lockedReservation
+	for rows.Next() {
+		var grant lockedReservation
+		if err := rows.Scan(&grant.sessionID, &grant.pairingID); err != nil {
+			return nil, err
+		}
+		grants = append(grants, grant)
+	}
+	return grants, rows.Err()
 }

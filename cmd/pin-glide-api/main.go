@@ -81,6 +81,7 @@ func run(exportOpenAPI, exportAsyncAPI bool) error {
 	diagnostics := observability.NewDiagnostics(pool, logger)
 	defer diagnostics.Close()
 
+	discovery := casdoor.NewDiscovery(configuration.CasdoorIssuer, configuration.CasdoorOrganization, configuration.CasdoorClientID, nil)
 	return api.Serve(ctx, listener, api.Dependencies{
 		Database: pool,
 		Logger:   logger,
@@ -88,7 +89,8 @@ func run(exportOpenAPI, exportAsyncAPI bool) error {
 			wechat.New(configuration.WeChatAppID, configuration.WeChatAppSecret),
 			qq.New(configuration.QQAppID, configuration.QQAppKey),
 		},
-		LoginDiscovery: casdoor.NewDiscovery(configuration.CasdoorIssuer, configuration.CasdoorOrganization, configuration.CasdoorClientID, nil),
+		LoginDiscovery: discovery,
+		LoginVerifier:  casdoor.NewLoginVerifier(discovery, casdoor.ClientSecretPath),
 		Bailian:        bailian.New(configuration.BailianAPIKey),
 		Diagnostics:    diagnostics,
 	})

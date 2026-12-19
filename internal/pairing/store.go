@@ -271,3 +271,16 @@ func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
 }
+
+func lockActiveSenderAccount(ctx context.Context, tx *sql.Tx, senderID string) error {
+	var active bool
+	err := tx.QueryRowContext(ctx, `
+SELECT a.disabled_at IS NULL
+FROM pin_glide.identity_accounts a
+JOIN pin_glide.identity_sender_registrations s ON s.account_id = a.id
+WHERE s.id = $1 FOR SHARE OF a`, senderID).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !active) {
+		return ErrCredentialInvalid
+	}
+	return err
+}

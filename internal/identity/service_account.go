@@ -6,10 +6,10 @@ import (
 	"fmt"
 )
 
-// OwnAccount accepts only U or current R authority. Receiver reads do not admit
+// OwnAccount accepts only M or current R authority. Receiver reads do not admit
 // a connection or consume the credential's outstanding issuance grant.
 func (s *Service) OwnAccount(ctx context.Context, credential string) (profile AccountProfile, err error) {
-	senderID, err := s.Authenticate(ctx, credential, ScopeUploader)
+	senderID, err := s.Authenticate(ctx, credential, ScopeUserSession)
 	if err != nil && !errors.Is(err, ErrCredentialInvalid) {
 		return AccountProfile{}, err
 	}

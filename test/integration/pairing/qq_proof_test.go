@@ -3,25 +3,17 @@
 package pairing_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
-func (e *environment) qqSender(t *testing.T, code, openID string) bundle {
+func (e *environment) qqSender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
-
-	e.qq.Accept(code, identity.Identity{AppID: "qq-app", OpenID: openID})
-	status, payload := e.post(t, "/v1/auth/qq", `{"deviceName":"Test Sender","qqCode":"`+code+`"}`, "")
-	if status != http.StatusOK {
-		t.Fatalf("QQ login status = %d: %s", status, payload)
-	}
 	var issued bundle
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode QQ credential bundle: %v: %s", err, payload)
-	}
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderQQ, AppID: "qq-app", OpenID: openID}, nil, &issued)
 	return issued
 }
 

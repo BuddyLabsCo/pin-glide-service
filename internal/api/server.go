@@ -33,6 +33,7 @@ type Dependencies struct {
 	// satisfy this boundary and tests substitute fakes by provider.
 	IdentityProviders []identity.Provider
 	LoginDiscovery    identity.LoginDiscovery
+	LoginVerifier     identity.LoginVerifier
 	// Bailian mints temporary provider credentials; the HTTP adapter satisfies
 	// it and tests substitute a fake at this external boundary.
 	Bailian model.Provider
@@ -99,6 +100,7 @@ func Serve(ctx context.Context, listener net.Listener, dependencies Dependencies
 		Logger:         dependencies.Logger,
 		Identity:       identityService,
 		LoginDiscovery: dependencies.LoginDiscovery,
+		LoginVerifier:  dependencies.LoginVerifier,
 		Model:          modelService,
 		Pairing:        pairingService,
 		Delivery:       deliveryService,

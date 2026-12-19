@@ -100,7 +100,7 @@ func TestAPIServiceStartsWithIdentityProviderMatrix(t *testing.T) {
 			address := waitForListeningAddress(t, exited, logs)
 			waitForHealth(t, address, exited, logs)
 			for _, proof := range test.unavailableProofs {
-				assertUnavailableProof(t, address, pool, proof)
+				assertRetiredLogin(t, address, pool, proof)
 			}
 			if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 				t.Fatalf("stop api: %v", err)
@@ -143,7 +143,7 @@ func waitForListeningAddress(t *testing.T, exited <-chan error, logs *lockedBuff
 	}
 }
 
-func assertUnavailableProof(t *testing.T, address string, pool *sql.DB, provider identity.ProviderKind) {
+func assertRetiredLogin(t *testing.T, address string, pool *sql.DB, provider identity.ProviderKind) {
 	t.Helper()
 
 	var path, body string
@@ -166,9 +166,8 @@ func assertUnavailableProof(t *testing.T, address string, pool *sql.DB, provider
 	if err != nil {
 		t.Fatalf("read %s login response: %v", provider, err)
 	}
-	if response.StatusCode != http.StatusBadGateway ||
-		!strings.Contains(string(payload), "identity_provider_error") {
-		t.Fatalf("%s login through unconfigured provider = %d %s, want 502 identity_provider_error",
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("%s login through unconfigured provider = %d %s, want 404",
 			provider, response.StatusCode, payload)
 	}
 

@@ -21,23 +21,9 @@ type IssuedCredential struct {
 type CredentialBundle struct {
 	AccountID   string           `json:"accountId" doc:"Internal Account identifier that owns this Sender"`
 	SenderID    string           `json:"senderId" doc:"Sender registration ID (deviceId); save it to restore this installation"`
-	UserSession IssuedCredential `json:"userSession" doc:"Management credential sent in the Authorization header, valid for three hours"`
-	Uploader    IssuedCredential `json:"uploader" doc:"Upload and model-credential access sent in the Authorization header, valid for three hours"`
+	UserSession IssuedCredential `json:"userSession" doc:"Management access sent in the Authorization header, valid for three hours"`
+	Uploader    IssuedCredential `json:"uploader" doc:"Message upload and result access sent in the Authorization header, valid for three hours"`
 	Refresh     IssuedCredential `json:"refresh" doc:"Renewal credential F sent in the refreshToken body field for refresh or ordinary logout; sliding seven-day lifetime"`
-}
-
-// WeChatLoginRequest is the accepted POST /v1/auth/wechat body.
-type WeChatLoginRequest struct {
-	DeviceName string `json:"deviceName" required:"true" minLength:"1" doc:"Client-supplied device name; trimmed before validating 1 to 64 Unicode characters; required on both creation and restoration"`
-	WeChatCode string `json:"wechatCode" required:"true" minLength:"1" maxLength:"512" doc:"Fresh single-use WeChat authorization code obtained by the Android client"`
-	SenderID   string `json:"senderId,omitempty" maxLength:"128" doc:"Saved Sender ID to restore; omit it to register this installation as a new Sender"`
-}
-
-// QQLoginRequest is the accepted POST /v1/auth/qq body.
-type QQLoginRequest struct {
-	DeviceName string `json:"deviceName" required:"true" minLength:"1" doc:"Client-supplied device name; trimmed before validating 1 to 64 Unicode characters; required on both creation and restoration"`
-	QQCode     string `json:"qqCode" required:"true" minLength:"1" maxLength:"512" doc:"Fresh single-use QQ authorization code obtained by the Android client"`
-	SenderID   string `json:"senderId,omitempty" maxLength:"128" doc:"Saved Sender ID to restore; omit it to register this installation as a new Sender"`
 }
 
 // RefreshRequest is the accepted POST /v1/auth/refresh body.
@@ -74,14 +60,6 @@ type LogoutRequest struct {
 type WeChatProofRequest struct {
 	WeChatCode string `json:"wechatCode,omitempty" maxLength:"512" doc:"Fresh single-use WeChat authorization code obtained by the Account owner"`
 	QQCode     string `json:"qqCode,omitempty" maxLength:"512" doc:"Fresh single-use QQ authorization code obtained by the Account owner"`
-}
-
-type loginInput struct {
-	Body WeChatLoginRequest
-}
-
-type qqLoginInput struct {
-	Body QQLoginRequest
 }
 
 type loginOutput struct {

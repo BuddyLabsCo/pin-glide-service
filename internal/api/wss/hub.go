@@ -1,11 +1,16 @@
 package wss
 
 import (
+	"errors"
+	"hash/maphash"
 	"sync"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/pairing"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 )
+
+var errHubClosed = errors.New("pairing hub closed")
+var publicationSeed = maphash.MakeSeed()
 
 // Hub is the in-memory registry of live pairing connections. One API process
 // owns it, so routing and state fan-out stay local to that process and never
@@ -13,6 +18,8 @@ import (
 type Hub struct {
 	mutex       sync.Mutex
 	connections map[string]map[pairing.Side]*Connection
+	closed      bool
+	publication [64]sync.Mutex
 }
 
 // NewHub returns an empty registry.
@@ -20,23 +27,41 @@ func NewHub() *Hub {
 	return &Hub{connections: map[string]map[pairing.Side]*Connection{}}
 }
 
-// Subscribe registers one authenticated connection. A reconnect of the same
-// session and side replaces the old connection, whose close ends its serve
-// loop rather than leaving two readers on one side.
-func (h *Hub) Subscribe(connection *Connection) {
+// lockPublication serializes the initial snapshot with relays and state notifications for its session.
+func (h *Hub) lockPublication(sessionID string) func() {
+	lock := &h.publication[maphash.String(publicationSeed, sessionID)%uint64(len(h.publication))]
+	lock.Lock()
+	return lock.Unlock
+}
+
+// Subscribe queues the initial snapshot before making a connection available to peers.
+func (h *Hub) Subscribe(connection *Connection, initialize func() error) error {
+	var previous *Connection
+	defer func() {
+		if previous != nil && previous != connection {
+			previous.Close(closeNothing)
+		}
+	}()
+	unlock := h.lockPublication(connection.sessionID)
+	defer unlock()
+	if initialize != nil {
+		if err := initialize(); err != nil {
+			return err
+		}
+	}
 	h.mutex.Lock()
-	peers, known := h.connections[connection.sessionID]
-	if !known {
+	defer h.mutex.Unlock()
+	if h.closed {
+		return errHubClosed
+	}
+	peers := h.connections[connection.sessionID]
+	if peers == nil {
 		peers = map[pairing.Side]*Connection{}
 		h.connections[connection.sessionID] = peers
 	}
-	previous := peers[connection.side]
+	previous = peers[connection.side]
 	peers[connection.side] = connection
-	h.mutex.Unlock()
-
-	if previous != nil && previous != connection {
-		previous.Close(closeNothing)
-	}
+	return nil
 }
 
 // Unsubscribe removes one connection. A replaced connection's close runs
@@ -58,6 +83,8 @@ func (h *Hub) Unsubscribe(connection *Connection) {
 // Relay delivers one participant's handshake frame to the other participant.
 // It reports whether a peer was present to receive it.
 func (h *Hub) Relay(sessionID string, from pairing.Side, message protocol.PairingRelayOut) bool {
+	unlock := h.lockPublication(sessionID)
+	defer unlock()
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
 
@@ -123,6 +150,7 @@ func (h *Hub) send(sessionID string, message any) {
 // for a reader that would otherwise block until its transport fails.
 func (h *Hub) Close() {
 	h.mutex.Lock()
+	h.closed = true
 	var connections []*Connection
 	for _, peers := range h.connections {
 		for _, connection := range peers {

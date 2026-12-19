@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
 	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
 	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
@@ -28,6 +30,7 @@ import (
 // environment is one composed service with its disposable database, faked
 // WeChat and QQ boundaries and registered Senders.
 type environment struct {
+	casdoor *fakecasdoor.Fake
 	service *harness.Service
 	// databaseURL is the disposable database the composed service uses, which a
 	// test restarting the service composes the next process against.
@@ -55,8 +58,12 @@ func start(t *testing.T) *environment {
 
 	provider := wechatfake.New()
 	qqProvider := qqfake.New()
+	casdoor := fakecasdoor.New(t)
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}}
+	casdoor.Configure(t, &deps)
 	return &environment{
-		service:     harness.StartProviders(t, postgres.DSN, []identity.Provider{provider, qqProvider}, nil),
+		casdoor:     casdoor,
+		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
 		databaseURL: postgres.DSN,
 		provider:    provider,
 		qq:          qqProvider,
@@ -77,18 +84,10 @@ func (e *environment) stopDatabase(t *testing.T) {
 
 // sender logs in one installation and returns the credential bundle its
 // holder uses for management operations.
-func (e *environment) sender(t *testing.T, code, openID string) bundle {
+func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-
-	status, payload := e.post(t, "/v1/auth/wechat", `{"deviceName":"Test Sender","wechatCode":"`+code+`"}`, "")
-	if status != http.StatusOK {
-		t.Fatalf("login status = %d: %s", status, payload)
-	}
 	var issued bundle
-	if err := json.Unmarshal(payload, &issued); err != nil {
-		t.Fatalf("decode credential bundle: %v: %s", err, payload)
-	}
+	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, nil, &issued)
 	return issued
 }
 
@@ -302,6 +301,9 @@ type bundle struct {
 	Uploader struct {
 		Token string `json:"token"`
 	} `json:"uploader"`
+	Refresh struct {
+		Token string `json:"token"`
+	} `json:"refresh"`
 }
 
 // sessionView is the decoded PairingSessionView.

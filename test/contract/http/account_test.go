@@ -7,7 +7,7 @@ import (
 )
 
 // The client contract keeps missing display fields nullable, Account identity
-// opaque, U/R authorization explicit, and the lookup free of selected IDs.
+// opaque, M/R authorization explicit, and the lookup free of selected IDs.
 func TestPublishedOwnAccountContract(t *testing.T) {
 	fixture := readFixture[struct {
 		operationContract
@@ -42,7 +42,7 @@ func TestPublishedOwnAccountContract(t *testing.T) {
 	}
 	assertFailureStatuses(t, publishedFailureStatuses(t, operation), fixtureStatuses(fixture.Errors))
 	text, _ := operation["description"].(string)
-	for _, phrase := range []string{"Sender U", "Receiver R", "null", "never call QQ", "issuance grants", "cache age"} {
+	for _, phrase := range []string{"Sender M", "Receiver R", "null", "never call QQ", "issuance grants", "cache age"} {
 		if !strings.Contains(text, phrase) {
 			t.Errorf("Account authorization/cache policy omits %q", phrase)
 		}

@@ -50,9 +50,11 @@ Use a separately deployed Casdoor OSS v4.34.0 instance with a stable HTTPS issue
 
 With the public settings configured, send a bodyless `POST /v2/auth/login/init` to the trusted Service. Service checks the Application discovery document and its advertised Application JWKS over HTTPS, then returns a distinct five-minute challenge on each successful call. Sender checks the discovery issuer, starts the browser flow with the nonce and S256 PKCE, validates its callback and state, and exchanges the code without a client secret. [Casdoor OIDC client documentation](https://casdoor.ai/docs/how-to-connect/oidc-client/)
 
+Send the ID token to `POST /v2/auth/login/complete` with the challenge's `contextId` and a `deviceName` of 1 to 64 Unicode characters after trimming. Include a saved `senderId` to restore that installation. Service uses the mounted Application client secret to confirm that the token's subject is active in the configured Organization. Save the returned Account ID, Sender ID and credential bundle. Start a new login if the response is lost.
+
 For a live development browser test, point a separate Compose installation at an isolated Casdoor instance. The local snapshot workflow (`make dev`) clears inherited provider settings.
 
-Monitor Casdoor reachability and signing keys through the login-init response and the API's `casdoor login integration failed` diagnostic. Login initialization returns a sanitized 503 when integration checks fail. The API's health and Compose readiness depend on the Pin Glide database. An installation can leave the Casdoor settings empty until it enables Sender browser sign-in.
+Monitor Casdoor reachability and signing keys through the login-init response and the API's `casdoor login integration failed` diagnostic. Login initialization and completion return a sanitized 503 when an integration check is inconclusive. The API's health and Compose readiness depend on the Pin Glide database. An installation can leave the Casdoor settings empty until it enables Sender browser sign-in.
 
 ## Initial deployment
 

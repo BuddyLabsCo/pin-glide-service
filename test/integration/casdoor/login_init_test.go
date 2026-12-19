@@ -166,7 +166,7 @@ func postLoginInit(t *testing.T, service *harness.Service, status int) []byte {
 	return body
 }
 
-func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protocol.LoginChallenge) {
+func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protocol.LoginChallenge) string {
 	t.Helper()
 	var discovery struct {
 		Issuer string
@@ -227,13 +227,14 @@ func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protoco
 		t.Fatal(err)
 	}
 	if err := claims.Validate(jwt.Expected{
-		Issuer: challenge.Issuer, AnyAudience: jwt.Audience{challenge.ClientID}, Subject: "synthetic-casdoor-user",
+		Issuer: challenge.Issuer, AnyAudience: jwt.Audience{challenge.ClientID}, Subject: fakecasdoor.Subject,
 	}); err != nil {
 		t.Fatalf("mock ID token claims: %v", err)
 	}
 	if proof.Nonce != challenge.Nonce {
 		t.Fatal("mock exchange did not issue a signed proof for the Service nonce")
 	}
+	return tokens.IDToken
 }
 
 func readOIDC(t *testing.T, request func(string) (*http.Response, error), endpoint string, target any) {

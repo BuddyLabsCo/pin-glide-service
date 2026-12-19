@@ -15,31 +15,14 @@ import (
 	"github.com/go-jet/jet/v2/qrm"
 )
 
-// The account upsert is parameterized SQL because no Jet builder expresses a
-// conflict update that preserves known optional claims when verification has
-// none. It returns the existing Account ID when two first logins race.
-const upsertAccountSQL = `
-INSERT INTO pin_glide.identity_accounts AS account
-    (id, provider, app_id, open_id, union_id, nickname, avatar_url)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (provider, app_id, open_id) DO UPDATE
-SET union_id = COALESCE(EXCLUDED.union_id, account.union_id),
-    nickname = COALESCE(EXCLUDED.nickname, account.nickname),
-    avatar_url = COALESCE(EXCLUDED.avatar_url, account.avatar_url)
-RETURNING id`
-
-// upsertAccount maps the verified identity to its Account, creating the Account
-// on first login. Provider and AppID are part of the key, so the same OpenID
-// under another provider or configured application is a different Account.
-func upsertAccount(ctx context.Context, tx *sql.Tx, verified Identity) (string, error) {
+// upsertAccount serializes login and status changes on the stable identity.
+func upsertAccount(ctx context.Context, tx *sql.Tx, verified VerifiedLogin) (string, error) {
 	var accountID string
-	var nickname, avatar any
-	if verified.Profile != nil {
-		nickname, avatar = nullable(verified.Profile.Nickname), nullable(verified.Profile.AvatarURL)
-	}
-	err := tx.QueryRowContext(ctx, upsertAccountSQL,
-		newValue(), verified.Provider, verified.AppID, verified.OpenID,
-		nullable(verified.UnionID), nickname, avatar).Scan(&accountID)
+	err := tx.QueryRowContext(ctx, `
+INSERT INTO pin_glide.identity_accounts (id, issuer, subject)
+VALUES ($1, $2, $3)
+ON CONFLICT (issuer, subject) DO UPDATE SET disabled_at = NULL
+RETURNING id`, newValue(), verified.Issuer, verified.Subject).Scan(&accountID)
 	return accountID, err
 }
 
@@ -290,14 +273,6 @@ func recordRefreshAttempt(ctx context.Context, tx *sql.Tx, senderID, operationID
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
-}
-
-// nullable keeps an absent optional provider claim absent in PostgreSQL.
-func nullable(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
 }
 
 // activeSenders returns the complete unrevoked Account inventory in display order.
