@@ -1,3 +1,4 @@
+-- Masked databases keep model issuance disabled.
 SECURITY LABEL FOR anon ON COLUMN pin_glide.model_configurations.enabled
 IS 'MASKED WITH VALUE false';
 

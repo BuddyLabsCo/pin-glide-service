@@ -30,6 +30,19 @@ export function authPathsFromOpenAPI(document) {
   return paths;
 }
 
+export function modelCredentialContract(openapiText) {
+  const routes = [...openapiText.matchAll(/^  (\/v([12])\/model\/credentials):\r?\n    post:\r?$/gm)];
+  if (routes.length !== 1) throw new Error('OpenAPI must publish one supported model credential operation');
+  const [, path, version] = routes[0];
+  const receiverOnly = version === '2';
+  return {
+    path,
+    receiverOnly,
+    revokedStatus: receiverOnly ? 409 : 401,
+    revokedCode: receiverOnly ? 'device_registration_revoked' : 'credential_revoked',
+  };
+}
+
 export const localAuthPaths = authPathsFromOpenAPI(
   readFileSync(new URL(`../../../${openAPI}`, import.meta.url), 'utf8'),
 );

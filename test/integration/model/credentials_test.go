@@ -5,6 +5,7 @@
 package model_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -31,12 +32,12 @@ import (
 
 const (
 	// credentialsPath is the implemented model credential operation.
-	credentialsPath = "/v1/model/credentials"
+	credentialsPath = "/v2/model/credentials"
 	// logoutPath ends one Sender's access without closing its registration.
 	logoutPath = "/v2/auth/logout"
 	// fixturePath is the accepted model credential contract, relative to this
 	// package.
-	fixturePath = "../../fixtures/contract/http/model_credential_refusal_v1.json"
+	fixturePath = "../../fixtures/contract/http/model_credentials_v2.json"
 )
 
 type modelFixture struct {
@@ -67,6 +68,7 @@ type senderBundle struct {
 }
 
 type environment struct {
+	logs     *bytes.Buffer
 	casdoor  *fakecasdoor.Fake
 	service  *harness.Service
 	baseURL  string
@@ -94,13 +96,14 @@ func start(t *testing.T) *environment {
 	pool, databaseURL := modelDatabase(t)
 	provider, mint := wechatfake.New(), bailianfake.New()
 	casdoor := fakecasdoor.New(t)
+	logs := new(bytes.Buffer)
 	deps := api.Dependencies{
 		IdentityProviders: []identity.Provider{provider}, Bailian: mint,
-		Logger: observability.NewLogger(os.Stderr, "integration"),
+		Logger: observability.NewLogger(logs, "integration"),
 	}
 	casdoor.Configure(t, &deps)
 	service := harness.StartServiceWithDependencies(t, databaseURL, deps)
-	return &environment{casdoor: casdoor, service: service, baseURL: service.BaseURL, provider: provider, mint: mint, pool: pool}
+	return &environment{logs: logs, casdoor: casdoor, service: service, baseURL: service.BaseURL, provider: provider, mint: mint, pool: pool}
 }
 
 const issuanceCredential = "synthetic-model-authorization"
@@ -162,8 +165,12 @@ func (e *environment) credentials(credential string) (*http.Response, []byte, er
 
 // post issues one request against the composed service.
 func (e *environment) post(path, body, credential string) (*http.Response, []byte, error) {
+	return e.request(http.MethodPost, path, body, credential)
+}
+
+func (e *environment) request(method, path, body, credential string) (*http.Response, []byte, error) {
 	request, err := http.NewRequestWithContext(context.Background(),
-		http.MethodPost, e.baseURL+path, strings.NewReader(body))
+		method, e.baseURL+path, strings.NewReader(body))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,12 +196,17 @@ func (e *environment) post(path, body, credential string) (*http.Response, []byt
 
 // fails requires one failed request and checks its status, its code and that
 // the accepted fixture lists that code for that status.
-func (e *environment) fails(t *testing.T, credential string, wantStatus int, wantCode string) problem {
+func (e *environment) fails(t *testing.T, credential string, wantStatus int, wantCode string, excludedSecrets ...string) problem {
 	t.Helper()
 
 	response, payload, err := e.credentials(credential)
 	if err != nil {
 		t.Fatalf("model credentials: %v", err)
+	}
+	for _, secret := range excludedSecrets {
+		if strings.Contains(string(payload), secret) {
+			t.Fatal("model error response disclosed a rejected key")
+		}
 	}
 	if response.StatusCode != wantStatus {
 		t.Fatalf("model credentials status = %d, want %d: %s", response.StatusCode, wantStatus, payload)
@@ -291,7 +303,6 @@ func readFixture(t *testing.T) modelFixture {
 	return fixture
 }
 
-// sortedKeys returns the sorted field names of one decoded JSON object.
 func TestModelCredentialsReturnTheProviderKeyWithItsConfigurationSnapshot(t *testing.T) {
 	e := startIssuance(t)
 	e.configure(t, "llm-workspace", "qwen3.7-flash")

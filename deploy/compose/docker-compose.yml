@@ -46,8 +46,8 @@ services:
       PIN_GLIDE_CASDOOR_ISSUER: ${CASDOOR_ISSUER:-}
       PIN_GLIDE_CASDOOR_ORGANIZATION: ${CASDOOR_ORGANIZATION:-}
       PIN_GLIDE_CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:-}
-      # The Bailian Beijing Workspace parent key the api mints temporary Sender
-      # keys with. Protected server configuration.
+      # Protected Bailian parent key for minting temporary keys for Receivers
+      # that present current R and have an authorized Pairing.
       PIN_GLIDE_BAILIAN_API_KEY: ${BAILIAN_API_KEY:?Set BAILIAN_API_KEY in .env}
     volumes:
       - type: bind

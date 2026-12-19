@@ -2,6 +2,7 @@ import {
   renderRevokeSenderRegistrationSQL,
   renderSupersedeFamilySQL,
 } from './fixtures.mjs';
+import { modelCredentialContract } from '../harness/scenario-contract.mjs';
 import { durableFacts, snapshot } from '../harness/scenario.mjs';
 
 export async function preExistingRevokedFamily(session) {
@@ -63,6 +64,7 @@ export async function preExistingRevokedFamily(session) {
   };
 }
 export async function permanentAndFailureOutcomes(session) {
+  const { path: modelPath, revokedStatus, revokedCode } = modelCredentialContract(session.contracts.openapiText);
   await session.remote.sql(renderRevokeSenderRegistrationSQL(session.plan, 'permanent'));
   const permanent = {
     management: await session.expectProblem(
@@ -89,9 +91,9 @@ export async function permanentAndFailureOutcomes(session) {
       'device_registration_revoked',
     ),
     model: await session.expectProblem(
-      { method: 'POST', path: '/v1/model/credentials', token: session.token('permanent', 'uploader') },
-      409,
-      'device_registration_revoked',
+      { method: 'POST', path: modelPath, token: session.token('permanent', 'uploader') },
+      revokedStatus,
+      revokedCode,
     ),
     logout: await session.expectProblem(
       { method: 'POST', path: session.authPaths.logout, token: session.token('permanent', 'user_session') },

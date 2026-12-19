@@ -22,15 +22,10 @@ func NewService(pool *sql.DB, provider Provider, authenticator Authenticator) *S
 	return &Service{pool: pool, provider: provider, authenticator: authenticator}
 }
 
-// Authorize checks model authority without reading configuration or contacting the provider.
-func (s *Service) Authorize(ctx context.Context, credential string) error {
-	return s.authenticator.Authenticate(ctx, credential)
-}
-
 // Credentials issues a temporary provider credential from one enabled
-// configuration snapshot after the configured authorization check.
+// configuration snapshot and rechecks authority after the provider responds.
 func (s *Service) Credentials(ctx context.Context, credential string) (Issued, error) {
-	if err := s.Authorize(ctx, credential); err != nil {
+	if err := s.authenticator.Authenticate(ctx, credential); err != nil {
 		return Issued{}, err
 	}
 
@@ -47,6 +42,12 @@ func (s *Service) Credentials(ctx context.Context, credential string) (Issued, e
 	}
 	issued, err := s.provider.TemporaryKey(ctx, configuration.WorkspaceID)
 	if err != nil {
+		return Issued{}, err
+	}
+	if _, err := issued.ExpiresAt.MarshalJSON(); err != nil {
+		return Issued{}, fmt.Errorf("%w: provider expiry is outside the supported date-time range", ErrProvider)
+	}
+	if err := s.authenticator.Authenticate(ctx, credential); err != nil {
 		return Issued{}, err
 	}
 	return Issued{Credential: issued, Configuration: configuration}, nil
