@@ -3,13 +3,17 @@
 package pairing_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"testing"
 	"time"
 
 	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
+	"github.com/coder/websocket"
 )
 
 func TestAccountDisablementRacesRenewalRedemptionAndUpgrade(t *testing.T) {
@@ -18,53 +22,60 @@ func TestAccountDisablementRacesRenewalRedemptionAndUpgrade(t *testing.T) {
 	owner := e.sender(t, "", openID)
 	second := e.sender(t, "", openID)
 	foreign := e.sender(t, "", "another-account")
-	_, issued := e.paired(t, owner, "Retained Receiver")
+	active, issued := e.paired(t, owner, "Retained Receiver")
 	ready, grant := e.readySession(t, owner)
 	subject := harness.FixtureSubject("wechat", "wx-app", openID)
 	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
 	e.casdoor.StatusFault.Store("disabled")
 
-	// Stop disablement after it revokes R and locks the Receivers, while it
-	// is still waiting to cancel the grant. Renewal can still commit here.
-	tx := e.lockPairingWork(t, `SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, ready.SessionID)
-	disabled := e.postWhileLocked(t, tx, harness.LoginPath, proof, "")
-	var blocker, disabling int
-	if err := tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&blocker); err != nil {
+	// Hold the possession grant so the upgrade authenticates and takes the
+	// Receiver lock before it can reserve a slot. Queue disablement behind it.
+	const lockSession = `SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`
+	possession := e.lockPairingWork(t, lockSession, active.SessionID)
+	grantLock := e.lockPairingWork(t, lockSession, ready.SessionID)
+	possessionPID, grantPID := backendPID(t, possession), backendPID(t, grantLock)
+
+	upgraded := make(chan blockedResponse, 1)
+	ctx := t.Context()
+	go func() {
+		socket, response, err := dialDelivery(ctx, e.service, issued.ReceiverToken)
+		if socket != nil {
+			_ = socket.CloseNow()
+		}
+		if response == nil {
+			upgraded <- blockedResponse{err: err}
+			return
+		}
+		if response.Body == nil {
+			upgraded <- blockedResponse{status: response.StatusCode, err: err}
+			return
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		upgraded <- blockedResponse{response.StatusCode, body, err}
+	}()
+	admitting := e.waitForBlocked(t, possessionPID, 1)
+	disabled := e.postAsync(t.Context(), harness.LoginPath, proof, "")
+	disabling := e.waitForBlocked(t, admitting, 1)
+	if err := possession.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.pool.QueryRowContext(t.Context(), `
-SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, blocker).Scan(&disabling); err != nil {
-		t.Fatal(err)
+	// Admission has now finished. While disablement waits to cancel the other
+	// grant, the upgrade can reserve its slot but cannot confirm its credential.
+	if pid := e.waitForBlocked(t, grantPID, 1); pid != disabling {
+		t.Fatalf("grant cancellation waited in backend %d, want disablement backend %d", pid, disabling)
 	}
+	e.waitForBlocked(t, disabling, 1)
+	if e.service.Presence.State(active.ReceiverID).Online {
+		t.Fatal("reserved upgrade published presence before confirmation")
+	}
+	redeemed := e.postAsync(t.Context(), "/v2/pairing-sessions/"+ready.SessionID+"/receiver-token",
+		`{"operationId":"racing-redemption","attempt":0}`, grant)
+	recovery := e.postAsync(t.Context(), "/v2/pairing-sessions",
+		`{"mode":"recover_receiver","receiverId":"`+active.ReceiverID+`"}`, "")
+	e.waitForBlocked(t, disabling, 3)
 
-	redeemed := make(chan blockedResponse, 1)
-	go func() {
-		status, body := e.post(t, "/v2/pairing-sessions/"+ready.SessionID+"/receiver-token",
-			`{"operationId":"racing-redemption","attempt":0}`, grant)
-		redeemed <- blockedResponse{status, body}
-	}()
-	upgraded := make(chan struct{})
-	go func() {
-		defer close(upgraded)
-		receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for e.count(t, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, disabling) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("redemption and upgrade did not wait for the disablement transaction")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	refresh := func(credential string) (int, []byte) {
-		t.Helper()
-		body, err := json.Marshal(httpidentity.RefreshRequest{RefreshToken: credential, OperationID: "racing-renewal"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return e.post(t, "/v2/auth/refresh", string(body), "")
-	}
-	status, payload := refresh(second.Refresh.Token)
+	status, payload := renewStatusRaceSender(t, e, second.Refresh.Token)
 	if status != http.StatusOK {
 		t.Fatalf("renewal during revocation returned %d, want 200", status)
 	}
@@ -72,24 +83,127 @@ SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, blocker
 	if err := json.Unmarshal(payload, &renewed); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := grantLock.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if result := <-disabled; result.status != http.StatusUnauthorized || result.code() != "credential_invalid" {
-		t.Fatalf("inactive login returned %d %q", result.status, result.code())
+	requireResponse(t, "inactive login", <-disabled, http.StatusUnauthorized, "credential_invalid")
+	requireResponse(t, "racing redemption", <-redeemed, http.StatusGone, "pairing_session_closed")
+	requireResponse(t, "reserved upgrade", <-upgraded, http.StatusUnauthorized, "credential_invalid")
+	requireResponse(t, "racing recovery creation", <-recovery, http.StatusNotFound, "resource_not_found")
+	if e.service.Presence.State(active.ReceiverID).Online {
+		t.Fatal("refused upgrade left the Receiver online")
 	}
-	if result := <-redeemed; result.status != http.StatusGone || result.code() != "pairing_session_closed" {
-		t.Fatalf("racing redemption returned %d %q", result.status, result.code())
+	if count := e.count(t, `SELECT count(*) FROM pin_glide.pairing_sessions WHERE receiver_id = $1 AND mode = 'recover_receiver'`, active.ReceiverID); count != 0 {
+		t.Fatalf("racing recovery left %d sessions", count)
 	}
-	<-upgraded
-	for _, credential := range []string{owner.UserSession.Token, second.UserSession.Token, renewed.UserSession.Token} {
+	for _, credential := range []string{owner.UserSession.Token, second.UserSession.Token} {
 		assertAccountRejected(t, e, credential)
 	}
-	if status, payload := refresh(renewed.Refresh.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_revoked" {
-		t.Fatalf("refresh with the racing renewal's F returned %d", status)
-	}
-	if status, payload := e.post(t, "/v1/messages", `{"messageId":"disabled","items":[]}`, renewed.Uploader.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
-		t.Fatal("the racing renewal's U still authorizes uploads")
-	}
+	assertSenderBundleRevoked(t, e, renewed)
 	assertAccount(t, e, foreign.UserSession.Token, foreign.AccountID, nil, nil)
+}
+
+func TestConfirmedDisablementSurvivesLoginDisconnect(t *testing.T) {
+	e := start(t)
+	const openID = "account-status-disconnect"
+	owner := e.sender(t, "", openID)
+	_, issued := e.paired(t, owner, "Receiver")
+	connection := receiverConnected(t, e, issued.ReceiverToken)
+	ready, _ := e.readySession(t, owner)
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
+	e.casdoor.StatusFault.Store("disabled")
+
+	grant := e.lockPairingWork(t, `SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, ready.SessionID)
+	blocker := backendPID(t, grant)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	disabled := e.postAsync(ctx, harness.LoginPath, proof, "")
+	e.waitForBlocked(t, blocker, 1)
+	cancel()
+	if result := <-disabled; !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("expected a canceled login request, got %d, %v", result.status, result.err)
+	}
+	// Keep the transaction blocked while cancellation propagates to the server.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) && e.count(t, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, blocker) != 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := grant.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	readCtx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	if _, _, err := connection.Read(readCtx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("confirmed disablement did not close the Receiver after disconnect: %v", err)
+	}
+	assertAccountRejected(t, e, owner.UserSession.Token)
+}
+
+func TestOlderActiveLookupCannotReverseNewerDisablement(t *testing.T) {
+	e := start(t)
+	const openID = "account-status-order"
+	owner := e.sender(t, "", openID)
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	olderProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
+	newerProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
+	observed, release := e.casdoor.PauseNextStatusLookup()
+	defer release()
+	older := e.postAsync(t.Context(), harness.LoginPath, olderProof, "")
+	select {
+	case <-observed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("older login never reached the status lookup")
+	}
+
+	e.casdoor.StatusFault.Store("disabled")
+	newer := e.postAsync(t.Context(), harness.LoginPath, newerProof, "")
+	var inactive blockedResponse
+	select {
+	case inactive = <-newer:
+		newer = nil
+	case <-time.After(500 * time.Millisecond):
+	}
+	release()
+	active := <-older
+	requireResponse(t, "older login", active, http.StatusOK, "")
+	if newer != nil {
+		inactive = <-newer
+	}
+	requireResponse(t, "newer login", inactive, http.StatusUnauthorized, "credential_invalid")
+	var issued bundle
+	if err := json.Unmarshal(active.body, &issued); err != nil || issued.UserSession.Token == "" {
+		t.Fatalf("older login did not issue a Sender credential: %v", err)
+	}
+	assertSenderBundleRevoked(t, e, issued)
+	if newer == nil {
+		t.Fatal("newer disablement completed before the older lookup was released")
+	}
+}
+
+func renewStatusRaceSender(t *testing.T, e *environment, credential string) (int, []byte) {
+	t.Helper()
+	body, err := json.Marshal(httpidentity.RefreshRequest{RefreshToken: credential, OperationID: "racing-renewal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.post(t, "/v2/auth/refresh", string(body), "")
+}
+
+func assertSenderBundleRevoked(t *testing.T, e *environment, issued bundle) {
+	t.Helper()
+	assertAccountRejected(t, e, issued.UserSession.Token)
+	if status, payload := renewStatusRaceSender(t, e, issued.Refresh.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_revoked" {
+		t.Fatalf("refresh with revoked F returned %d", status)
+	}
+	if status, payload := e.post(t, "/v1/messages", `{"messageId":"disabled","items":[]}`, issued.Uploader.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Fatalf("upload with revoked U returned %d", status)
+	}
+}
+
+func requireResponse(t *testing.T, operation string, result blockedResponse, status int, code string) {
+	t.Helper()
+	if result.err != nil || result.status != status || result.code() != code {
+		t.Fatalf("%s returned %d %q, err %v, want %d %q", operation, result.status, result.code(), result.err, status, code)
+	}
 }

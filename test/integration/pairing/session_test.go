@@ -101,10 +101,17 @@ func (e *environment) post(t *testing.T, path, body, credential string) (int, []
 // request issues one JSON request with an optional bearer credential.
 func (e *environment) request(t *testing.T, method, path, body, credential string) (int, []byte) {
 	t.Helper()
-
-	request, err := http.NewRequest(method, e.service.BaseURL+path, strings.NewReader(body))
+	status, payload, err := e.doRequest(t.Context(), method, path, body, credential)
 	if err != nil {
-		t.Fatalf("build %s %s: %v", method, path, err)
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return status, payload
+}
+
+func (e *environment) doRequest(ctx context.Context, method, path, body, credential string) (int, []byte, error) {
+	request, err := http.NewRequestWithContext(ctx, method, e.service.BaseURL+path, strings.NewReader(body))
+	if err != nil {
+		return 0, nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if credential != "" {
@@ -112,15 +119,12 @@ func (e *environment) request(t *testing.T, method, path, body, credential strin
 	}
 	response, err := e.service.Client.Do(request)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return 0, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 
 	payload, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatalf("read %s %s: %v", method, path, err)
-	}
-	return response.StatusCode, payload
+	return response.StatusCode, payload, err
 }
 
 // exec runs one statement against the database the composed service uses.
@@ -232,10 +236,8 @@ func (e *environment) dial(t *testing.T, sessionID, credential string) *websocke
 
 // dialDelivery opens one R-authenticated delivery subscription on one composed
 // service. A rejected handshake returns the problem response of the refusal.
-func dialDelivery(t *testing.T, service *harness.Service, credential string) (*websocket.Conn, *http.Response, error) {
-	t.Helper()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func dialDelivery(ctx context.Context, service *harness.Service, credential string) (*websocket.Conn, *http.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(service.BaseURL, "http") + "/v2/receiver/events"
 	socket, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
@@ -254,7 +256,7 @@ func dialDelivery(t *testing.T, service *harness.Service, credential string) (*w
 func connectedDelivery(t *testing.T, service *harness.Service, credential string) *websocket.Conn {
 	t.Helper()
 
-	socket, response, err := dialDelivery(t, service, credential)
+	socket, response, err := dialDelivery(t.Context(), service, credential)
 	if err != nil {
 		status := 0
 		if response != nil {

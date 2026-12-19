@@ -210,6 +210,7 @@ func TestIdlePairingSubscriptionClosesAtExpiry(t *testing.T) {
 type blockedResponse struct {
 	status int
 	body   []byte
+	err    error
 }
 
 func (r blockedResponse) code() string {
@@ -257,25 +258,48 @@ func (e *environment) lockPairingWork(t *testing.T, statement, id string) *sql.T
 
 func (e *environment) postWhileLocked(t *testing.T, tx *sql.Tx, path, body, credential string) <-chan blockedResponse {
 	t.Helper()
+	blocker := backendPID(t, tx)
+	response := e.postAsync(t.Context(), path, body, credential)
+	e.waitForBlocked(t, blocker, 1)
+	return response
+}
+
+func backendPID(t *testing.T, tx *sql.Tx) int {
+	t.Helper()
 	var blocker int
 	if err := tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&blocker); err != nil {
 		t.Fatal(err)
 	}
+	return blocker
+}
+
+func (e *environment) postAsync(ctx context.Context, path, body, credential string) <-chan blockedResponse {
 	response := make(chan blockedResponse, 1)
 	go func() {
-		defer close(response)
-		status, body := e.post(t, path, body, credential)
-		response <- blockedResponse{status, body}
+		status, payload, err := e.doRequest(ctx, http.MethodPost, path, body, credential)
+		response <- blockedResponse{status, payload, err}
 	}()
+	return response
+}
 
+func (e *environment) waitForBlocked(t *testing.T, blocker, count int) int {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for e.count(t, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, blocker) == 0 {
+	for {
+		var pid int
+		err := e.pool.QueryRowContext(t.Context(), `
+SELECT min(pid) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) HAVING count(*) >= $2`, blocker, count).Scan(&pid)
+		if err == nil {
+			return pid
+		}
+		if err != sql.ErrNoRows {
+			t.Fatal(err)
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("request never waited for the test transaction")
+			t.Fatalf("fewer than %d requests waited for database backend %d", count, blocker)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return response
 }
 
 func expireLockedSession(t *testing.T, tx *sql.Tx, sessionID string) {

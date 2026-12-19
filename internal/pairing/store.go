@@ -112,6 +112,24 @@ func sessionByID(ctx context.Context, db qrm.Queryable, sessionID string) (Sessi
 	return readSession(ctx, db, table.PairingSessions.ID.EQ(postgres.String(sessionID)), false)
 }
 
+func sessionsByIDs(ctx context.Context, tx *sql.Tx, ids []string) ([]Session, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []model.PairingSessions
+	sessions := table.PairingSessions
+	if err := sessions.SELECT(sessions.AllColumns).FROM(sessions).
+		WHERE(postgres.RawBool("pairing_sessions.id = ANY(:ids::text[])", postgres.RawArgs{":ids": ids})).
+		QueryContext(ctx, tx, &rows); err != nil {
+		return nil, err
+	}
+	result := make([]Session, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, sessionOf(row))
+	}
+	return result, nil
+}
+
 // lockedSessionByID reads one session for the rest of the transaction, so a
 // completion that activates an association cannot interleave with a
 // cancellation of the same session.

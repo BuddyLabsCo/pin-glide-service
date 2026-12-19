@@ -19,7 +19,7 @@ import (
 func dialReceiver(t *testing.T, environment *environment, credential string) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 
-	return dialDelivery(t, environment.service, credential)
+	return dialDelivery(t.Context(), environment.service, credential)
 }
 
 // receiverConnected requires one credential to open the delivery channel.

@@ -129,6 +129,9 @@ func (s *Service) CompleteLogin(ctx context.Context, request LoginRequest, verif
 }
 
 func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disable DisableAccount) error {
+	// A confirmed status applies even if the client stops waiting for login.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	tx, err := s.pool.BeginTx(ctx, nil)
 	if err != nil {
 		return err
