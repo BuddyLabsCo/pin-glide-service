@@ -5,17 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 )
 
 // ErrWebhookUnidentifiable marks an authenticated event missing a usable identity.
 var ErrWebhookUnidentifiable = errors.New("casdoor webhook has no usable subject or record identifier")
-
-type webhookNotification struct {
-	key    string
-	notify func()
-}
 
 // ReconcileWebhook records completion atomically with any change to Account
 // authority. Login and owner authorization share the subject lock.
@@ -48,7 +42,7 @@ func (s *Service) ReconcileWebhook(ctx context.Context, issuer, organization, su
 	if verifier == nil || disable == nil {
 		return ErrLoginIntegrationUnavailable
 	}
-	if err := s.resolveWebhookNotification(ctx, issuer, subject); err != nil {
+	if err := s.resolveStatusNotification(ctx, issuer, subject); err != nil {
 		return err
 	}
 	active, err := verifier.LookupActive(ctx, subject)
@@ -82,64 +76,17 @@ func (s *Service) ReconcileWebhook(ctx context.Context, issuer, organization, su
 	if err != nil {
 		return err
 	}
-	var pending *webhookNotification
-	if notify != nil {
-		// Publish the callback before COMMIT so even a retry without a UUID
-		// can finish closing connections once it sees the receipt.
-		pending = &webhookNotification{key: key, notify: sync.OnceFunc(notify)}
-		s.webhookNotifications.Store(subject, pending)
-	}
-	if err := tx.Commit(); err != nil {
-		committed, checkErr := s.resolveWebhookCommit(ctx, issuer, subject, key, pending)
-		if checkErr != nil {
-			return errors.Join(err, checkErr)
-		}
-		if !committed {
-			return err
-		}
-		return nil
-	}
-	if pending != nil {
-		pending.notify()
-		s.webhookNotifications.CompareAndDelete(subject, pending)
-	}
-	return nil
+	return s.commitAccountStatus(ctx, tx, issuer, subject, key, notify)
 }
 
 func (s *Service) notifyCompletedWebhook(key string) {
-	s.webhookNotifications.Range(func(subject, value any) bool {
-		pending := value.(*webhookNotification)
+	s.statusNotifications.Range(func(subject, value any) bool {
+		pending := value.(*statusNotification)
 		if pending.key != key {
 			return true
 		}
 		pending.notify()
-		s.webhookNotifications.CompareAndDelete(subject, pending)
+		s.statusNotifications.CompareAndDelete(subject, pending)
 		return false
 	})
-}
-
-// Resolve an outstanding close under the subject lock before any later
-// status change can make a replacement credential available.
-func (s *Service) resolveWebhookNotification(ctx context.Context, issuer, subject string) error {
-	value, ok := s.webhookNotifications.Load(subject)
-	if !ok {
-		return nil
-	}
-	pending := value.(*webhookNotification)
-	_, err := s.resolveWebhookCommit(ctx, issuer, subject, pending.key, pending)
-	return err
-}
-
-func (s *Service) resolveWebhookCommit(ctx context.Context, issuer, subject, key string, pending *webhookNotification) (bool, error) {
-	completed, disabled, err := s.confirmWebhookCommit(ctx, key, issuer, subject)
-	if err != nil {
-		return false, err
-	}
-	if pending != nil {
-		if completed || disabled {
-			pending.notify()
-		}
-		s.webhookNotifications.CompareAndDelete(subject, pending)
-	}
-	return completed, nil
 }

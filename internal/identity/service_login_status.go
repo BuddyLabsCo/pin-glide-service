@@ -3,7 +3,6 @@ package identity
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"hash/maphash"
 	"strings"
@@ -130,7 +129,7 @@ func (s *Service) lockAccountStatus(subject string) func() {
 }
 
 func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifier, proof VerifiedLogin, disable DisableAccount) error {
-	if err := s.resolveWebhookNotification(ctx, proof.Issuer, proof.Subject); err != nil {
+	if err := s.resolveStatusNotification(ctx, proof.Issuer, proof.Subject); err != nil {
 		return err
 	}
 	active, err := verifier.LookupActive(ctx, proof.Subject)
@@ -141,47 +140,4 @@ func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifi
 		return err
 	}
 	return ErrCredentialInvalid
-}
-
-func (s *Service) disableAccount(ctx context.Context, issuer, subject string, disable DisableAccount) error {
-	// A confirmed status applies even if the client stops waiting.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	tx, err := s.pool.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	notify, err := disableAccountTx(ctx, tx, issuer, subject, time.Now().UTC(), disable)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if notify != nil {
-		notify()
-	}
-	return nil
-}
-
-func disableAccountTx(ctx context.Context, tx *sql.Tx, issuer, subject string, now time.Time, disable DisableAccount) (func(), error) {
-	accountID, err := markAccountDisabled(ctx, tx, issuer, subject, now)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
-		return nil, err
-	}
-	notify, err := disable(ctx, tx, accountID, now)
-	if err != nil {
-		return nil, err
-	}
-	if err := revokeAccountSenderCredentials(ctx, tx, accountID, now); err != nil {
-		return nil, err
-	}
-	return notify, nil
 }

@@ -448,3 +448,19 @@ func TestAccountSwitchRejectsAClaimWaitingForCleanup(t *testing.T) {
 		t.Fatalf("claim after cleanup returned %d, want 401 credential_invalid: %v", result.status, result.err)
 	}
 }
+
+func TestAccountSwitchDiscardsOnlySwitchingSendersRevocationProofs(t *testing.T) {
+	e := startLogin(t)
+	var actor, other, target, restored bundle
+	harness.SignIn(t, e.service, e.casdoor, "owner", nil, &actor)
+	harness.SignIn(t, e.service, e.casdoor, "owner", nil, &other)
+	harness.SignIn(t, e.service, e.casdoor, "owner", nil, &target)
+	actorProof := harness.OwnerProof(t, e.service, e.casdoor, actor.UserSession.Token, target.SenderID, harness.FixtureSubject("owner"), nil)
+	otherProof := harness.OwnerProof(t, e.service, e.casdoor, other.UserSession.Token, target.SenderID, harness.FixtureSubject("owner"), nil)
+
+	switchAccountOK(t, e, actor.UserSession.Token)
+	harness.SignIn(t, e.service, e.casdoor, "owner", &actor.SenderID, &restored)
+	revokeFails(t, e, target.SenderID, restored.UserSession.Token, actorProof, http.StatusUnauthorized, "credential_invalid")
+	authorizes(t, e, target.UserSession.Token, identity.ScopeUserSession)
+	revokeOK(t, e, target.SenderID, other.UserSession.Token, otherProof)
+}

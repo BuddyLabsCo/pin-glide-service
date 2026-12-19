@@ -83,3 +83,44 @@ UPDATE pin_glide.identity_accounts SET disabled_at = NULL
 WHERE issuer = $1 AND subject = $2 AND disabled_at IS NOT NULL`, issuer, subject)
 	return err
 }
+
+func (s *Service) confirmStatusCommit(ctx context.Context, key, issuer, subject string) (completed, disabled bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	tx, err := s.pool.BeginTx(ctx, nil)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if key != "" {
+		// The conflict waits for any still-running Webhook commit.
+		inserted, err := insertWebhookReceipt(ctx, tx, key, time.Now().UTC())
+		if err != nil || !inserted {
+			return !inserted, false, err
+		}
+	}
+	// The row lock waits for a non-Webhook commit to resolve. Account
+	// status can also confirm a Webhook disablement after receipt retention.
+	err = tx.QueryRowContext(ctx, `
+SELECT disabled_at IS NOT NULL FROM pin_glide.identity_accounts
+WHERE issuer = $1 AND subject = $2 FOR NO KEY UPDATE`, issuer, subject).Scan(&disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return false, disabled, err
+}
+
+// OwnedDeviceIsSender identifies the registration type of a device owned by the Account.
+func (s *Service) OwnedDeviceIsSender(ctx context.Context, accountID, deviceID string) (bool, error) {
+	var sender bool
+	err := s.pool.QueryRowContext(ctx, `
+SELECT true FROM pin_glide.identity_sender_registrations WHERE account_id = $1 AND id = $2
+UNION ALL
+SELECT false FROM pin_glide.identity_receiver_registrations WHERE account_id = $1 AND id = $2
+ORDER BY 1 DESC LIMIT 1`,
+		accountID, deviceID).Scan(&sender)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrSenderNotFound
+	}
+	return sender, err
+}

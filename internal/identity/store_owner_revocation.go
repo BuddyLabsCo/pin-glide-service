@@ -94,9 +94,9 @@ DELETE FROM pin_glide.identity_auth_contexts WHERE account_id = $1 AND consumed_
 	return err
 }
 
-func invalidateSenderRecoveryContexts(ctx context.Context, tx *sql.Tx, senderID string) error {
+func invalidateSenderOwnerContexts(ctx context.Context, tx *sql.Tx, senderID string) error {
 	_, err := tx.ExecContext(ctx, `
 DELETE FROM pin_glide.identity_auth_contexts
-WHERE sender_id = $1 AND purpose = 'recover_receiver' AND consumed_at IS NULL`, senderID)
+WHERE sender_id = $1 AND consumed_at IS NULL`, senderID)
 	return err
 }

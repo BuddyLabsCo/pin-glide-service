@@ -1,6 +1,7 @@
 package casdoor
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"os"
@@ -55,6 +56,9 @@ func (s *WebhookSource) Identify(organization, object string) (issuer, subject s
 	if json.Unmarshal([]byte(object), &user) != nil {
 		return "", "", identity.ErrWebhookUnidentifiable
 	}
+	if AmbiguousWebhookFields([]byte(object), "id", "owner") {
+		return "", "", identity.ErrWebhookUnidentifiable
+	}
 	if user.Owner != nil {
 		var owner string
 		if json.Unmarshal(user.Owner, &owner) != nil || owner != organization {
@@ -65,4 +69,34 @@ func (s *WebhookSource) Identify(organization, object string) (issuer, subject s
 		return issuer, "", nil
 	}
 	return issuer, strings.ToLower(subject), nil
+}
+
+// AmbiguousWebhookFields identifies repeated top-level fields in a JSON object
+// that would otherwise be matched case-insensitively and overwritten.
+func AmbiguousWebhookFields(data []byte, fields ...string) bool {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return false
+	}
+	seen := make(map[string]bool, len(fields))
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		for _, field := range fields {
+			if name, ok := key.(string); ok && strings.EqualFold(name, field) {
+				if seen[field] {
+					return true
+				}
+				seen[field] = true
+				break
+			}
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return false
+		}
+	}
+	return false
 }

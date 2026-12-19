@@ -27,26 +27,3 @@ func insertWebhookReceipt(ctx context.Context, tx *sql.Tx, digest string, now ti
 	count, err := result.RowsAffected()
 	return count == 1, err
 }
-
-// A conflicting insert waits for the original transaction to finish. A plain
-// SELECT could miss a receipt while PostgreSQL is still processing COMMIT.
-func (s *Service) confirmWebhookCommit(ctx context.Context, key, issuer, subject string) (completed, disabled bool, err error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	tx, err := s.pool.BeginTx(ctx, nil)
-	if err != nil {
-		return false, false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	inserted, err := insertWebhookReceipt(ctx, tx, key, time.Now().UTC())
-	if err != nil || !inserted {
-		return !inserted, false, err
-	}
-	// Receipt retention can expire before reactivation takes the subject lock.
-	err = tx.QueryRowContext(ctx, `
-SELECT EXISTS (
-    SELECT 1 FROM pin_glide.identity_accounts
-    WHERE issuer = $1 AND subject = $2 AND disabled_at IS NOT NULL
-)`, issuer, subject).Scan(&disabled)
-	return false, disabled, err
-}

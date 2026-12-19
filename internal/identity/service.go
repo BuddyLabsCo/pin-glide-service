@@ -17,9 +17,9 @@ import (
 // Service implements Account mapping, Sender login and credential resolution
 // over PostgreSQL.
 type Service struct {
-	pool                 *sql.DB
-	accountStatusLocks   [64]sync.Mutex
-	webhookNotifications sync.Map
+	pool                *sql.DB
+	accountStatusLocks  [64]sync.Mutex
+	statusNotifications sync.Map
 }
 
 // NewService composes the identity service on pool.

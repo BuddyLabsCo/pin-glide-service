@@ -451,3 +451,42 @@ func TestStaleConcurrentReplacementIsSuperseded(t *testing.T) {
 	}
 	receiverConnected(t, environment, issued.ReceiverToken)
 }
+
+func TestPairingClaimRechecksAuthorityAfterWaitingForSession(t *testing.T) {
+	e := start(t)
+	const subject = "claim-logout"
+	owner := e.sender(t, "", subject)
+	paired, issued := e.paired(t, owner, "Phone")
+	for _, mode := range []string{"new_receiver", "add_sender"} {
+		t.Run(mode, func(t *testing.T) {
+			sender := e.sender(t, "", subject)
+			var session sessionView
+			if mode == "new_receiver" {
+				session, _ = e.createSession(t, mode, "", "")
+			} else {
+				session, _ = e.addSender(t, paired.ReceiverID, issued.ReceiverToken)
+			}
+			tx := e.lockPairingWork(t, "SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE", session.SessionID)
+			path := "/v2/pairing-sessions/" + session.SessionID + "/authorize"
+			claimed := e.postWhileLocked(t, tx, path, "{}", sender.UserSession.Token)
+			if status, payload := e.post(t, "/v2/auth/logout", "", sender.UserSession.Token); status != http.StatusNoContent {
+				t.Fatalf("logout returned %d: %s", status, payload)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			requireResponse(t, "delayed claim", <-claimed, http.StatusUnauthorized, "credential_invalid")
+			if held := e.heldReceivers(t, sender.SenderID); held != 0 {
+				t.Fatalf("rejected claim held %d Receiver slots", held)
+			}
+			if mode == "new_receiver" {
+				var unowned bool
+				err := e.pool.QueryRowContext(t.Context(), "SELECT account_id IS NULL FROM pin_glide.identity_receiver_registrations WHERE id = $1", session.ReceiverID).Scan(&unowned)
+				if err != nil || !unowned {
+					t.Fatalf("Receiver unowned after rejected claim = %t, error = %v", unowned, err)
+				}
+			}
+			requireResponse(t, "claim by authorized Sender", <-e.postAsync(t.Context(), path, "{}", owner.UserSession.Token), http.StatusOK, "")
+		})
+	}
+}

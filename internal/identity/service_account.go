@@ -25,6 +25,9 @@ func (s *Service) OwnAccount(ctx context.Context, credential string, verifier Lo
 
 	unlock := s.lockAccountStatus(account.subject)
 	defer unlock()
+	if err := s.resolveStatusNotification(ctx, account.issuer, account.subject); err != nil {
+		return AccountProfile{}, err
+	}
 	// Authority can change while this request waits behind another status lookup.
 	current, err := s.authorizeAccountRead(ctx, credential)
 	if err != nil {
