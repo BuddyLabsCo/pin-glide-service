@@ -112,6 +112,24 @@ func sessionByID(ctx context.Context, db qrm.Queryable, sessionID string) (Sessi
 	return readSession(ctx, db, table.PairingSessions.ID.EQ(postgres.String(sessionID)), false)
 }
 
+func sessionsByIDs(ctx context.Context, tx *sql.Tx, ids []string) ([]Session, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []model.PairingSessions
+	sessions := table.PairingSessions
+	if err := sessions.SELECT(sessions.AllColumns).FROM(sessions).
+		WHERE(postgres.RawBool("pairing_sessions.id = ANY(:ids::text[])", postgres.RawArgs{":ids": ids})).
+		QueryContext(ctx, tx, &rows); err != nil {
+		return nil, err
+	}
+	result := make([]Session, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, sessionOf(row))
+	}
+	return result, nil
+}
+
 // lockedSessionByID reads one session for the rest of the transaction, so a
 // completion that activates an association cannot interleave with a
 // cancellation of the same session.
@@ -240,6 +258,21 @@ func senderAccount(ctx context.Context, db qrm.Queryable, senderID string) (stri
 		return "", ErrReceiverNotOwned
 	}
 	return row.AccountID, err
+}
+
+// claimedReceiverAccount hides registrations that cannot authorize recovery.
+func claimedReceiverAccount(ctx context.Context, tx *sql.Tx, receiverID string) (string, error) {
+	var accountID string
+	err := tx.QueryRowContext(ctx, `
+SELECT r.account_id
+FROM pin_glide.identity_receiver_registrations r
+JOIN pin_glide.identity_accounts a ON a.id = r.account_id
+WHERE r.id = $1 AND r.state = 'active' AND a.disabled_at IS NULL
+FOR UPDATE OF r`, receiverID).Scan(&accountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrReceiverNotOwned
+	}
+	return accountID, err
 }
 
 // digest returns the persisted form of a restricted credential value.

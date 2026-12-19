@@ -96,12 +96,24 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	e := start(t)
 	const openID = "disabled-account"
 	owner := e.sender(t, "owner", openID)
+	second := e.sender(t, "second", openID)
+	closed := e.sender(t, "closed", openID)
+	e.revokeDeviceOK(t, closed.SenderID, owner.UserSession.Token, "close-sender", openID)
 	active, issued := e.paired(t, owner, "Retained Receiver")
+	secondPairing := e.attach(t, second, active.ReceiverID, issued.ReceiverToken)
 	connection := receiverConnected(t, e, issued.ReceiverToken)
-	pending, grant := e.readySession(t, owner)
-	pendingSocket := e.dial(t, pending.SessionID, grant)
-	var initial protocol.PairingState
-	readFrame(t, pendingSocket, &initial)
+	type pendingPairing struct {
+		id, grant string
+		socket    *websocket.Conn
+	}
+	var pending []pendingPairing
+	for _, sender := range []bundle{owner, second} {
+		session, grant := e.readySession(t, sender)
+		socket := e.dial(t, session.SessionID, grant)
+		var initial protocol.PairingState
+		readFrame(t, socket, &initial)
+		pending = append(pending, pendingPairing{session.SessionID, grant, socket})
+	}
 	subject := harness.FixtureSubject("wechat", "wx-app", openID)
 	challenge, err := harness.LoginChallenge(t.Context(), e.service)
 	if err != nil {
@@ -126,18 +138,25 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	if _, _, err := connection.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("inactive Account's Receiver did not get a policy close: %v", err)
 	}
-	var canceled protocol.PairingState
-	readFrame(t, pendingSocket, &canceled)
-	if canceled.Session.State != "canceled" {
-		t.Fatalf("Pairing Socket read state %q, want canceled", canceled.Session.State)
-	}
-	if _, _, err := pendingSocket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatalf("canceled Pairing Socket did not get a policy close: %v", err)
+	for _, session := range pending {
+		var canceled protocol.PairingState
+		readFrame(t, session.socket, &canceled)
+		if canceled.Session.SessionID != session.id || canceled.Session.State != "canceled" {
+			t.Fatalf("Pairing socket got session %q in state %q, want %q canceled", canceled.Session.SessionID, canceled.Session.State, session.id)
+		}
+		requireClose(t, session.socket, websocket.StatusPolicyViolation)
 	}
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 	assertAccountRejected(t, e, owner.UserSession.Token)
-	if status, _, _ := e.redeem(t, pending.SessionID, grant, "disabled-grant", 0); status != http.StatusGone {
-		t.Fatalf("inactive Account's outstanding issuance grant returned %d", status)
+	assertAccountRejected(t, e, second.UserSession.Token)
+	recoveryRequest := `{"mode":"recover_receiver","receiverId":"` + active.ReceiverID + `"}`
+	if status, _ := e.post(t, "/v2/pairing-sessions", recoveryRequest, ""); status != http.StatusNotFound {
+		t.Fatalf("creating recovery for the inactive Account returned %d, want 404", status)
+	}
+	for _, session := range pending {
+		if status, _, _ := e.redeem(t, session.id, session.grant, "disabled-grant", 0); status != http.StatusGone {
+			t.Fatalf("inactive Account's outstanding issuance grant returned %d", status)
+		}
 	}
 
 	if owner.Refresh.Token == "" {
@@ -165,21 +184,55 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	}
 
 	e.casdoor.StatusFault.Store("")
-	activeProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &owner.SenderID)
-	status, response := e.post(t, harness.LoginPath, activeProof, "")
-	var restored bundle
-	if err := json.Unmarshal(response, &restored); err != nil {
-		t.Fatal(err)
-	}
-	if status != http.StatusOK || restored.AccountID != owner.AccountID || restored.SenderID != owner.SenderID {
-		t.Fatal("reactivation did not restore the saved Sender")
-	}
+	restored := restoreSenderWithPairing(t, e, subject, owner, active)
+	restoredSecond := restoreSenderWithPairing(t, e, subject, second, secondPairing)
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 	assertAccountRejected(t, e, owner.UserSession.Token)
-	status, associations, _ := e.listOwnReceivers(t, restored.UserSession.Token)
-	if status != http.StatusOK || !slices.ContainsFunc(associations, func(item associationView) bool { return item.PairingID == active.PairingID }) {
-		t.Fatal("disablement changed the established Pairing")
+	closedProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Closed Sender", &closed.SenderID)
+	if status, payload := e.post(t, harness.LoginPath, closedProof, ""); status != http.StatusConflict || decodeProblem(t, payload).Code != "device_registration_revoked" {
+		t.Fatalf("restoring the individually closed Sender returned %d", status)
 	}
+	for _, fault := range []string{"deleted", "absent"} {
+		recovery, restricted := e.approvedRecovery(t, restored, active.ReceiverID, "recover-"+fault,
+			openID, active.PairingID, secondPairing.PairingID)
+		status, receiver, _ := e.redeem(t, recovery.SessionID, restricted, "redeem-"+fault, 0)
+		if status != http.StatusOK || receiver.ReceiverID != active.ReceiverID {
+			t.Fatalf("recovery before %s did not issue R for the original Receiver: %d", fault, status)
+		}
+		live := receiverConnected(t, e, receiver.ReceiverToken)
+
+		proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &owner.SenderID)
+		e.casdoor.StatusFault.Store(fault)
+		if status, payload := e.post(t, harness.LoginPath, proof, ""); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+			t.Fatalf("%s lookup returned %d", fault, status)
+		}
+		requireClose(t, live, websocket.StatusPolicyViolation)
+		receiverRejected(t, e, receiver.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+		assertAccountRejected(t, e, restored.UserSession.Token)
+		assertAccountRejected(t, e, restoredSecond.UserSession.Token)
+		e.casdoor.StatusFault.Store("")
+		restored = restoreSenderWithPairing(t, e, subject, owner, active)
+		restoredSecond = restoreSenderWithPairing(t, e, subject, second, secondPairing)
+		receiverRejected(t, e, receiver.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+	}
+}
+
+func restoreSenderWithPairing(t *testing.T, e *environment, subject string, originally bundle, pairing sessionView) bundle {
+	t.Helper()
+	proof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &originally.SenderID)
+	status, response := e.post(t, harness.LoginPath, proof, "")
+	var restored bundle
+	if err := json.Unmarshal(response, &restored); err != nil || status != http.StatusOK ||
+		restored.AccountID != originally.AccountID || restored.SenderID != originally.SenderID {
+		t.Fatalf("reactivation did not restore the saved Sender: status %d, error %v", status, err)
+	}
+	status, associations, _ := e.listOwnReceivers(t, restored.UserSession.Token)
+	if status != http.StatusOK || !slices.ContainsFunc(associations, func(item associationView) bool {
+		return item.PairingID == pairing.PairingID && item.ReceiverID == pairing.ReceiverID
+	}) {
+		t.Fatal("restoration did not preserve the Sender's Pairing and Receiver")
+	}
+	return restored
 }
 
 func TestRestoredSenderRenewsDuringCasdoorOutage(t *testing.T) {

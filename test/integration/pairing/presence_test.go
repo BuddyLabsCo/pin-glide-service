@@ -119,7 +119,7 @@ func TestHalfOpenDeliveryConnectionGoesOfflineAndReleasesItsSlot(t *testing.T) {
 
 	// This connection never reads, so it never answers the service's Ping. The
 	// service pings every 15 seconds and requires the Pong within 5 seconds.
-	halfOpen, _, err := dialDelivery(t, environment.service, issued.ReceiverToken)
+	halfOpen, _, err := dialDelivery(t.Context(), environment.service, issued.ReceiverToken)
 	if err != nil {
 		t.Fatalf("connect Receiver: %v", err)
 	}

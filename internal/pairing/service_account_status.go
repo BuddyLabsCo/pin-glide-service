@@ -30,12 +30,20 @@ func (s *Service) DisableAccountTx(ctx context.Context, tx *sql.Tx, accountID st
 	if err != nil {
 		return nil, err
 	}
+	// Capture the terminal states before commit so closing the channels does
+	// not depend on another database read after authority has been withdrawn.
+	sessions, err := sessionsByIDs(ctx, tx, canceled)
+	if err != nil {
+		return nil, err
+	}
 	return func() {
 		if s.deliveryNotifier != nil {
 			for _, id := range receivers {
 				s.deliveryNotifier.EndReceiverAccess(id)
 			}
 		}
-		s.sessionsChanged(context.WithoutCancel(ctx), canceled, now)
+		for _, session := range sessions {
+			s.sessionChanged(session, now)
+		}
 	}, nil
 }

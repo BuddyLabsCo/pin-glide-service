@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,8 +40,21 @@ type Fake struct {
 	signer                jose.Signer
 	StatusFault           atomic.Value
 	StatusReplyAfter      atomic.Int64
+	statusPause           atomic.Pointer[statusLookupPause]
 	Fault                 atomic.Value
 	UnexpectedKeyRequests atomic.Int32
+}
+
+type statusLookupPause struct {
+	observed chan struct{}
+	release  chan struct{}
+}
+
+// PauseNextStatusLookup holds one reply after the fake has captured its status.
+func (f *Fake) PauseNextStatusLookup() (<-chan struct{}, func()) {
+	pause := &statusLookupPause{observed: make(chan struct{}), release: make(chan struct{})}
+	f.statusPause.Store(pause)
+	return pause.observed, sync.OnceFunc(func() { close(pause.release) })
 }
 
 func New(t *testing.T) *Fake {
@@ -131,9 +145,23 @@ func New(t *testing.T) *Fake {
 		}
 		time.Sleep(time.Until(time.Unix(0, fake.StatusReplyAfter.Load())))
 		fault := fake.StatusFault.Load()
+		if pause := fake.statusPause.Swap(nil); pause != nil {
+			close(pause.observed)
+			select {
+			case <-pause.release:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		switch fault {
 		case "unavailable":
 			sendJSON(w, map[string]any{"status": "error", "msg": ClientSecret})
+		case "unauthorized":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "ambiguous":
+			sendJSON(w, map[string]any{"status": "ok", "data": map[string]any{"id": subject, "owner": "buddylabs", "isForbidden": true}})
+		case "timeout":
+			<-r.Context().Done()
 		case "absent":
 			sendJSON(w, map[string]any{"status": "ok", "data": nil})
 		default:

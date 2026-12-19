@@ -31,6 +31,8 @@ func RegisterLoginComplete(api huma.API, service *domain.Service, verifier domai
 		Path:        "/v2/auth/login/complete",
 		Summary:     "Complete Sender browser sign-in",
 		Description: "Verifies a signed Casdoor ID token and confirms active status in the configured Organization. " +
+			"Confirmed inactivity returns 401 credential_invalid and revokes all Account credentials and unfinished Pairing work. " +
+			"Device Registrations and established Pairings are preserved. An inconclusive lookup returns 503 service_unavailable and preserves local authority. " +
 			"Consumes the context and issues credentials atomically. Omit senderId to register a new Sender. " +
 			"Restoring an owned active Sender saves the validated name, preserves Pairings and replaces the credential family. " +
 			"An unknown or foreign Sender ID returns 404 resource_not_found. An owned, permanently closed Sender returns 409 device_registration_revoked. " +

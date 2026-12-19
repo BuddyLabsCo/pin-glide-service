@@ -141,13 +141,10 @@ SELECT (SELECT count(*) FROM pin_glide.identity_accounts),
 		}
 	}
 
-	for _, test := range []struct {
-		fault  string
-		status int
-	}{{"unavailable", 503}, {"wrong-organization", 503}} {
-		fake.StatusFault.Store(test.fault)
-		if status, _ := completeLogin(t, service, request); status != test.status {
-			t.Fatalf("%s lookup returned %d", test.fault, status)
+	for _, fault := range []string{"unavailable", "unauthorized", "wrong-organization", "ambiguous", "timeout"} {
+		fake.StatusFault.Store(fault)
+		if status, _ := completeLogin(t, service, request); status != http.StatusServiceUnavailable {
+			t.Fatalf("%s lookup returned %d", fault, status)
 		}
 		assertAccountsAndAuthority(1, 1)
 	}

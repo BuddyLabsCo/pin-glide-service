@@ -72,6 +72,9 @@ channels:
       sessions report canceled and their channels close with 1008 after cleanup
       commits.
 
+      When login confirms Account inactivity, unfinished Pairing Sessions
+      report canceled and their channels close with 1008 policy_violation.
+
       A recover_receiver session replaces the credential of an existing
       Receiver instead of forming a Pairing. Its two authenticated reports
       state which existing Pairing keys survived: the approving Sender reports
@@ -194,7 +197,8 @@ channels:
 
       When login confirms Account inactivity, the service revokes all Receiver
       credentials for the Account and closes its delivery connections with 1008
-      policy_violation. Device Registrations and established Pairings are preserved.
+      policy_violation. Pending upgrades lose admission. Device Registrations
+      and established Pairings are preserved.
     messages:
       delivery:
         $ref: '#/components/messages/delivery'
