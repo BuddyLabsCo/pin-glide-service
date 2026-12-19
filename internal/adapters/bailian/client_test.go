@@ -38,6 +38,12 @@ func TestTemporaryKeyMapsProviderAnswersToOutcomes(t *testing.T) {
 			wantExpiry: time.Unix(actualExpiry, 0).UTC(),
 		},
 		{
+			name:    "provider reflects the parent key",
+			status:  http.StatusOK,
+			body:    fmt.Sprintf(`{"token":"sk-parent","expires_at":%d}`, actualExpiry),
+			wantErr: model.ErrProvider,
+		},
+		{
 			name:    "provider rejects the parent key",
 			status:  http.StatusUnauthorized,
 			body:    `{"code":"InvalidApiKey","message":"Invalid API-key provided.","request_id":"req-one"}`,
@@ -65,6 +71,12 @@ func TestTemporaryKeyMapsProviderAnswersToOutcomes(t *testing.T) {
 			name:    "answer without an expiry",
 			status:  http.StatusOK,
 			body:    `{"token":"st-issued"}`,
+			wantErr: model.ErrProvider,
+		},
+		{
+			name:    "answer with milliseconds instead of seconds",
+			status:  http.StatusOK,
+			body:    fmt.Sprintf(`{"token":"st-issued","expires_at":%d}`, actualExpiry*1000),
 			wantErr: model.ErrProvider,
 		},
 		{
@@ -99,6 +111,9 @@ func TestTemporaryKeyMapsProviderAnswersToOutcomes(t *testing.T) {
 			}
 			if test.wantErr != nil {
 				assertNoProviderSecret(t, err, "sk-parent", "st-issued")
+				if credential != (model.Credential{}) {
+					t.Fatal("provider failure returned a credential")
+				}
 				return
 			}
 			if credential.APIKey != test.wantKey || !credential.ExpiresAt.Equal(test.wantExpiry) {

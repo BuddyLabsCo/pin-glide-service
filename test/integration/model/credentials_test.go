@@ -196,12 +196,17 @@ func (e *environment) request(method, path, body, credential string) (*http.Resp
 
 // fails requires one failed request and checks its status, its code and that
 // the accepted fixture lists that code for that status.
-func (e *environment) fails(t *testing.T, credential string, wantStatus int, wantCode string) problem {
+func (e *environment) fails(t *testing.T, credential string, wantStatus int, wantCode string, excludedSecrets ...string) problem {
 	t.Helper()
 
 	response, payload, err := e.credentials(credential)
 	if err != nil {
 		t.Fatalf("model credentials: %v", err)
+	}
+	for _, secret := range excludedSecrets {
+		if strings.Contains(string(payload), secret) {
+			t.Fatal("model error response disclosed a rejected key")
+		}
 	}
 	if response.StatusCode != wantStatus {
 		t.Fatalf("model credentials status = %d, want %d: %s", response.StatusCode, wantStatus, payload)

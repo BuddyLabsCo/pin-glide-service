@@ -10,10 +10,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-type credentialsResponse struct {
-	Body protocol.ModelCredential
-}
-
 // Register installs the Receiver-only model credential operation.
 func Register(api huma.API, service *domain.Service) {
 	huma.Register(api, huma.Operation{

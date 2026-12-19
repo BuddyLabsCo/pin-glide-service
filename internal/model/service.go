@@ -44,6 +44,9 @@ func (s *Service) Credentials(ctx context.Context, credential string) (Issued, e
 	if err != nil {
 		return Issued{}, err
 	}
+	if _, err := issued.ExpiresAt.MarshalJSON(); err != nil {
+		return Issued{}, fmt.Errorf("%w: provider expiry is outside the supported date-time range", ErrProvider)
+	}
 	if err := s.authenticator.Authenticate(ctx, credential); err != nil {
 		return Issued{}, err
 	}

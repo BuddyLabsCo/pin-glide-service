@@ -3,6 +3,7 @@
 package model_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 func TestModelCredentialsRequireCurrentPairedReceiver(t *testing.T) {
@@ -22,6 +26,22 @@ func TestModelCredentialsRequireCurrentPairedReceiver(t *testing.T) {
 
 	sender := e.sender(t, "model-owner", "model-owner", "")
 	receiver := e.pairReceiver(t, sender.UserSession.Token)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.baseURL, "http")+receiver.SessionPath+"/events",
+		&websocket.DialOptions{
+			HTTPHeader:   http.Header{"Authorization": {"Bearer " + receiver.PairingToken}},
+			Subprotocols: []string{protocol.Subprotocol},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = socket.CloseNow() }()
+	var state protocol.PairingState
+	if err := wsjson.Read(ctx, socket, &state); err != nil || state.Session.State != "credential_issued" {
+		t.Fatalf("restricted Pairing channel initial state = %q, error = %v", state.Session.State, err)
+	}
 
 	response, payload, err := e.credentials(receiver.ReceiverToken)
 	if err != nil {
@@ -61,11 +81,49 @@ func TestModelCredentialsRequireCurrentPairedReceiver(t *testing.T) {
 		t.Fatalf("provider requests = %+v, want one for llm-workspace", requests)
 	}
 
+	if err := wsjson.Read(ctx, socket, &state); err != nil || state.Session.State != "completed" {
+		t.Fatalf("restricted Pairing channel final state = %q, error = %v", state.Session.State, err)
+	}
+	if _, _, err := socket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("restricted Pairing channel did not close with policy violation: %v", err)
+	}
+
+	payload = e.requestOK(t, http.MethodPost, receiver.SessionPath+"/receiver-token",
+		fmt.Sprintf(`{"operationId":%q,"attempt":1}`, receiver.OperationID), receiver.PairingToken, http.StatusGone)
+	var closed problem
+	if err := json.Unmarshal(payload, &closed); err != nil || closed.Code != "pairing_session_closed" {
+		t.Fatal("the used Receiver credential must close the Pairing Session")
+	}
+	e.requestOK(t, http.MethodPost, credentialsPath, "", receiver.ReceiverToken, http.StatusOK)
+
 	e.requestOK(t, http.MethodDelete, "/v2/self/pairings/"+receiver.PairingID, "", sender.UserSession.Token, http.StatusNoContent)
 	e.fails(t, receiver.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	if requests := e.mint.Requests(); len(requests) != 1 {
+	if requests := e.mint.Requests(); len(requests) != 2 {
 		t.Errorf("unpaired Receiver reached the provider: %d calls", len(requests))
 	}
+}
+
+func TestModelCredentialsHTTPFailures(t *testing.T) {
+	e := start(t)
+	sender := e.sender(t, "model-owner", "model-owner", "")
+	receiver := e.pairReceiver(t, sender.UserSession.Token)
+	e.configure(t, "llm-workspace", "qwen3.7-flash")
+
+	e.disable(t)
+	e.fails(t, receiver.ReceiverToken, http.StatusServiceUnavailable, "model_configuration_unavailable")
+	if len(e.mint.Requests()) != 0 {
+		t.Fatal("disabled configuration reached the provider")
+	}
+
+	e.configure(t, "llm-workspace", "qwen3.7-flash")
+	e.mint.Fail(fmt.Errorf("%w: upstream failure", model.ErrProvider))
+	e.fails(t, receiver.ReceiverToken, http.StatusBadGateway, "model_provider_error")
+
+	const rejectedKey = "synthetic-key-with-malformed-expiry"
+	e.mint.Answer(model.Credential{
+		APIKey: rejectedKey, ExpiresAt: time.Unix(time.Now().Add(time.Minute).UnixMilli(), 0).UTC(),
+	})
+	e.fails(t, receiver.ReceiverToken, http.StatusBadGateway, "model_provider_error", rejectedKey)
 }
 
 func TestModelCredentialsWithholdKeyAfterReceiverRevocation(t *testing.T) {

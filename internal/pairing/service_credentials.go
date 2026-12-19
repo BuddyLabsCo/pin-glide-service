@@ -267,13 +267,11 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 	return issued, nil
 }
 
-// AuthorizePairedReceiver checks current Receiver and Pairing authority in
-// one snapshot without consuming an issuance grant or admitting a connection.
+// AuthorizePairedReceiver commits credential possession only when an active
+// Pairing authorizes the Receiver.
 func (s *Service) AuthorizePairedReceiver(ctx context.Context, token string) error {
-	if token == "" {
-		return ErrCredentialMissing
-	}
-	return storageError(authorizePairedReceiver(ctx, s.pool, digest(token)))
+	_, err := s.admitReceiver(ctx, token, time.Now().UTC(), true)
+	return err
 }
 
 // AdmitReceiver authenticates one presented Receiver credential and commits
@@ -282,6 +280,10 @@ func (s *Service) AuthorizePairedReceiver(ctx context.Context, token string) err
 // nothing. The two decisions share the Receiver's serialization boundary, so
 // redemption, recovery and admission cannot interleave.
 func (s *Service) AdmitReceiver(ctx context.Context, token string, now time.Time) (ReceiverCredential, error) {
+	return s.admitReceiver(ctx, token, now, false)
+}
+
+func (s *Service) admitReceiver(ctx context.Context, token string, now time.Time, requirePairing bool) (ReceiverCredential, error) {
 	if token == "" {
 		return ReceiverCredential{}, ErrCredentialMissing
 	}
@@ -291,15 +293,16 @@ func (s *Service) AdmitReceiver(ctx context.Context, token string, now time.Time
 	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
 		var err error
 		admitted, completed, err = admitReceiver(ctx, tx, token, now)
+		if err == nil && requirePairing {
+			err = authorizePairedReceiver(ctx, tx, admitted)
+		}
 		return err
 	})
 	if err != nil {
 		return ReceiverCredential{}, err
 	}
 	if completed.ID != "" {
-		if session, err := sessionByID(ctx, s.pool, completed.ID); err == nil {
-			s.sessionChanged(session, now)
-		}
+		s.sessionChanged(completed, now)
 	}
 	return admitted, nil
 }
@@ -346,6 +349,7 @@ func admitReceiver(ctx context.Context, tx *sql.Tx, token string, now time.Time)
 		if err := consumeGrant(ctx, tx, grant.ID, now); err != nil {
 			return ReceiverCredential{}, Session{}, err
 		}
+		grant.State = StateCompleted
 		consumed = grant
 	}
 	return ReceiverCredential{ReceiverID: presented.ReceiverID, Generation: current.Generation}, consumed, nil

@@ -55,7 +55,7 @@ All service credentials are independent, unpredictable opaque tokens. Store only
 | User Session token M | One Sender; own Pairing/device management and account reads | 3 hours |
 | Uploader token U | Same Sender; uploads and own result lookup | 3 hours |
 | Refresh token F | Renew that Sender's M and U bundle | Sliding 7 days |
-| Receiver token R | One Receiver; its delivery subscription/receipts and authenticated pairing-session creation | Until revocation |
+| Receiver token R | One Receiver. Current R authorizes delivery subscription, Receipts, and Pairing Session creation. Model issuance also requires an authorized Pairing | Until revocation |
 | Pairing token B | One receiver-side Pairing Session; restricted handshake, completion and authorized credential redemption | 5 minutes |
 
 ### Sender renewal
