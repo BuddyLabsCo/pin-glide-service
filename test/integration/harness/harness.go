@@ -255,10 +255,14 @@ func StartServiceWithDependencies(t *testing.T, databaseURL string, dependencies
 	requireDisposableDatabase(t, databaseURL)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	pool, err := db.Open(ctx, databaseURL)
-	if err != nil {
-		cancel()
-		t.Fatalf("open database: %v", err)
+	pool := dependencies.Database
+	if pool == nil {
+		var err error
+		pool, err = db.Open(ctx, databaseURL)
+		if err != nil {
+			cancel()
+			t.Fatalf("open database: %v", err)
+		}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

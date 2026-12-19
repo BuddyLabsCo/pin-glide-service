@@ -27,3 +27,17 @@ func insertWebhookReceipt(ctx context.Context, tx *sql.Tx, digest string, now ti
 	count, err := result.RowsAffected()
 	return count == 1, err
 }
+
+// A conflicting insert waits for the original transaction to finish. A plain
+// SELECT could miss a receipt while PostgreSQL is still processing COMMIT.
+func (s *Service) confirmWebhookCommit(ctx context.Context, key string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	tx, err := s.pool.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	inserted, err := insertWebhookReceipt(ctx, tx, key, time.Now().UTC())
+	return !inserted, err
+}

@@ -44,18 +44,22 @@ func (s *WebhookSource) Identify(organization, object string) (issuer, subject s
 	if organization != s.discovery.organization {
 		return "", "", identity.ErrCredentialInvalid
 	}
+	issuer = s.discovery.issuer
+	if object == "" {
+		return issuer, "", nil
+	}
 	var user struct {
-		ID    string `json:"id"`
-		Owner string `json:"owner"`
+		ID    json.RawMessage `json:"id"`
+		Owner string          `json:"owner"`
 	}
 	if json.Unmarshal([]byte(object), &user) != nil {
-		return "", "", nil
+		return "", "", identity.ErrWebhookUnidentifiable
 	}
 	if user.Owner != "" && user.Owner != organization {
 		return "", "", identity.ErrCredentialInvalid
 	}
-	if !subjectUUID.MatchString(user.ID) {
-		return "", "", nil
+	if json.Unmarshal(user.ID, &subject) != nil || !subjectUUID.MatchString(subject) {
+		return issuer, "", nil
 	}
-	return s.discovery.issuer, strings.ToLower(user.ID), nil
+	return issuer, strings.ToLower(subject), nil
 }

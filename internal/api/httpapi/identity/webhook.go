@@ -2,10 +2,10 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"reflect"
-	"strings"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
 	domain "github.com/BuddyLabsCo/pin-glide-service/internal/identity"
@@ -44,12 +44,14 @@ func RegisterCasdoorWebhook(api huma.API, service *domain.Service, source *casdo
 		Path:          "/v2/webhooks/casdoor",
 		Summary:       "Reconcile a Casdoor Account lifecycle notification",
 		DefaultStatus: http.StatusOK,
-		MaxBodyBytes:  64 << 10,
 		Description: "Authenticates the Casdoor source and Organization, then checks current status by stable UUID. " +
-			"Returns 200 after committing reconciliation or recognizing a completed delivery. " +
-			"An unidentifiable notification returns 422 for operator review. Inconclusive lookups return 503 for automatic retry.",
-		Errors: []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusRequestEntityTooLarge,
-			http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
+			"Confirmed inactivity revokes Account credentials, cancels unfinished Pairing work and closes affected WebSocket connections with 1008 policy_violation. " +
+			"Returns an empty 200 after completing reconciliation or recognizing a completed delivery. " +
+			"Invalid source credentials or Organization return 401 credential_invalid. " +
+			"An unidentifiable new record returns 422 validation_failed for operator review. " +
+			"An inconclusive lookup preserves local authority and returns 503 service_unavailable for automatic retry.",
+		Errors: []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusUnsupportedMediaType,
+			http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
 		Security: []map[string][]string{{"casdoorWebhookSecret": {}}},
 		Middlewares: huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
 			request, _ := humago.Unwrap(ctx)
@@ -67,17 +69,18 @@ func RegisterCasdoorWebhook(api huma.API, service *domain.Service, source *casdo
 	}, func(ctx context.Context, input *casdoorWebhookInput) (*struct{}, error) {
 		record := input.Body
 		issuer, subject, err := source.Identify(record.Organization, record.Object)
+		if err == nil {
+			err = service.ReconcileWebhook(ctx, issuer, record.Organization, subject, record.Name, verifier, disable)
+		}
 		if err != nil {
-			return nil, err
-		}
-		if subject == "" || strings.TrimSpace(record.Name) == "" || len(record.Name) > 100 || strings.ContainsRune(record.Name, '\x00') {
-			logger.WarnContext(ctx, "casdoor webhook has no usable subject or record identifier",
-				slog.String("request_id", observability.RequestIDFrom(ctx)))
-			return nil, domain.ErrWebhookUnidentifiable
-		}
-		if err := service.ReconcileWebhook(ctx, issuer, record.Organization, subject, record.Name, verifier, disable); err != nil {
-			logger.WarnContext(ctx, "casdoor webhook reconciliation unavailable",
-				slog.String("request_id", observability.RequestIDFrom(ctx)))
+			switch {
+			case errors.Is(err, domain.ErrWebhookUnidentifiable):
+				logger.WarnContext(ctx, "casdoor webhook has no usable subject or record identifier",
+					slog.String("request_id", observability.RequestIDFrom(ctx)))
+			case errors.Is(err, domain.ErrStorageUnavailable), errors.Is(err, domain.ErrLoginIntegrationUnavailable):
+				logger.WarnContext(ctx, "casdoor webhook reconciliation unavailable",
+					slog.String("request_id", observability.RequestIDFrom(ctx)))
+			}
 			return nil, err
 		}
 		return &struct{}{}, nil

@@ -72,8 +72,9 @@ channels:
       sessions report canceled and their channels close with 1008 after cleanup
       commits.
 
-      When sign-in or owner authentication confirms Account inactivity, unfinished Pairing Sessions
-      report canceled and their channels close with 1008 policy_violation.
+      When sign-in, owner authentication or a Casdoor Webhook confirms Account
+      inactivity, unfinished Pairing Sessions report canceled and their
+      channels close with 1008 policy_violation.
 
       A recover_receiver session replaces the credential of an existing
       Receiver instead of forming a Pairing. Its two authenticated reports
@@ -195,10 +196,11 @@ channels:
       Receivers keep their registration, their credential, their Pairings and
       their connection, including a Receiver the same Account owns.
 
-      When sign-in or owner authentication confirms Account inactivity, the service revokes all Receiver
-      credentials for the Account and closes its delivery connections with 1008
-      policy_violation. Pending upgrades lose admission. Device Registrations
-      and established Pairings are preserved.
+      When sign-in, owner authentication or a Casdoor Webhook confirms Account
+      inactivity, the service revokes all Receiver credentials for the Account
+      and closes its delivery connections with 1008 policy_violation. Pending
+      upgrades lose admission. Device Registrations and established Pairings
+      are preserved.
     messages:
       delivery:
         $ref: '#/components/messages/delivery'

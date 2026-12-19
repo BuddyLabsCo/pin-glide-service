@@ -212,6 +212,7 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | --- | --- | --- |
 | POST /v2/auth/login/init | None | Start a five-minute login challenge |
 | POST /v2/auth/login/complete | Signed Casdoor ID token and login context | Issue M/U/F for a new or restored Sender |
+| POST /v2/webhooks/casdoor | Independent shared secret in `X-Casdoor-Webhook-Secret` | Reconcile current Account status for the configured Organization |
 | POST /v2/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
 | POST /v2/auth/logout | One Sender M, U or F. Account switching requires M | Revoke the Sender's family. Account switching also removes its Pairings and cancels unfinished Pairing work. |
 | GET /v2/self/senders | M | List the Account's unrevoked Sender registrations |
@@ -248,6 +249,7 @@ Common response objects:
 | --- | --- | --- |
 | POST /v2/auth/login/init | No body | 200 LoginChallenge |
 | POST /v2/auth/login/complete | contextId, idToken, required deviceName, optional senderId | 200 CredentialBundle |
+| POST /v2/webhooks/casdoor | Casdoor JSON audit record with opaque `name`, `organization` and lifecycle `action`. A new record needs `object` with the user UUID in `id`. If supplied, `owner` must match the Organization. The `object` field is a JSON-encoded string. | Empty 200 after reconciliation and any required connection closures, or when a completed record is recognized |
 | POST /v2/auth/refresh | refreshToken, operationId, attempt (0 or 1) | 200 CredentialBundle plus the accepted operationId and attempt |
 | POST /v2/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
 | GET /v2/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |

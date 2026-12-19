@@ -128,6 +128,9 @@ func (s *Service) lockAccountStatus(subject string) func() {
 }
 
 func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifier, proof VerifiedLogin, disable DisableAccount) error {
+	if err := s.resolveWebhookNotification(ctx, proof.Subject); err != nil {
+		return err
+	}
 	active, err := verifier.LookupActive(ctx, proof.Subject)
 	if err != nil || active {
 		return err

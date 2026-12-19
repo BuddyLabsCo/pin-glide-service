@@ -1941,7 +1941,7 @@ paths:
         - identity
   /v2/webhooks/casdoor:
     post:
-      description: Authenticates the Casdoor source and Organization, then checks current status by stable UUID. Returns 200 after committing reconciliation or recognizing a completed delivery. An unidentifiable notification returns 422 for operator review. Inconclusive lookups return 503 for automatic retry.
+      description: Authenticates the Casdoor source and Organization, then checks current status by stable UUID. Confirmed inactivity revokes Account credentials, cancels unfinished Pairing work and closes affected WebSocket connections with 1008 policy_violation. Returns an empty 200 after completing reconciliation or recognizing a completed delivery. Invalid source credentials or Organization return 401 credential_invalid. An unidentifiable new record returns 422 validation_failed for operator review. An inconclusive lookup preserves local authority and returns 503 service_unavailable for automatic retry.
       operationId: PostCasdoorWebhook
       requestBody:
         content:
@@ -1964,12 +1964,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unauthorized
-        "413":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Request Entity Too Large
         "415":
           content:
             application/problem+json:
