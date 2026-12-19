@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
@@ -20,7 +21,7 @@ func TestRecoveryRequiresTheOwningSendersFreshProof(t *testing.T) {
 	foreign := environment.sender(t, "code-foreign-proof", "openid-foreign-proof")
 
 	association, _ := environment.paired(t, owner, "Phone")
-	foreignAssociation, _ := environment.paired(t, foreign, "Foreign")
+	otherReceiver, _ := environment.paired(t, owner, "Second Receiver")
 
 	recovery, restricted := environment.createRecovery(t, association.ReceiverID)
 	if restricted == "" {
@@ -30,7 +31,7 @@ func TestRecoveryRequiresTheOwningSendersFreshProof(t *testing.T) {
 		name, credential, receiverID, sessionID string
 	}{
 		{"foreign Sender", foreign.UserSession.Token, association.ReceiverID, recovery.SessionID},
-		{"wrong Receiver", owner.UserSession.Token, foreignAssociation.ReceiverID, recovery.SessionID},
+		{"wrong Receiver", owner.UserSession.Token, otherReceiver.ReceiverID, recovery.SessionID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, payload := environment.post(t, "/v2/auth/owner/init",
@@ -124,27 +125,20 @@ func TestRecoverySupersedesAnOlderGrantAndRetransmitsOnce(t *testing.T) {
 	stale, staleToken := environment.readySession(t, owner)
 	recovery, restricted := environment.approvedRecovery(t, owner, stale.ReceiverID,
 		"openid-supersede", stale.PairingID)
-	status, first, payload := environment.redeem(t, recovery.SessionID, restricted, "op-supersede", 0)
-	if status != http.StatusOK {
-		t.Fatalf("recovery redemption status = %d: %s", status, payload)
-	}
-	// The issuance replaced the older grant, so the session that holds it
-	// reports that its grant is gone before anyone tries to redeem it.
 	if state := environment.sessionState(t, stale.SessionID); state != "superseded" {
-		t.Errorf("the grant the recovery replaced = %q, want superseded", state)
+		t.Errorf("the grant the owner approval replaced = %q, want superseded", state)
 	}
-
-	// The delayed first issuance of the older session cannot replace the
-	// credential the newer recovery issued; its own session is superseded.
-	status, _, payload = environment.redeem(t, stale.SessionID, staleToken, "op-stale-grant", 0)
+	status, _, payload := environment.redeem(t, stale.SessionID, staleToken, "op-stale-grant", 0)
 	if status != http.StatusGone {
-		t.Fatalf("delayed older issuance = %d, want 410: %s", status, payload)
+		t.Fatalf("delayed older issuance = %d, want 410 (%d response bytes)", status, len(payload))
 	}
 	if code := decodeProblem(t, payload).Code; code != "pairing_session_closed" {
 		t.Errorf("delayed older issuance code = %q, want pairing_session_closed", code)
 	}
-	if state := environment.sessionState(t, stale.SessionID); state != "superseded" {
-		t.Errorf("older grant state = %q, want superseded", state)
+
+	status, first, payload := environment.redeem(t, recovery.SessionID, restricted, "op-supersede", 0)
+	if status != http.StatusOK {
+		t.Fatalf("recovery redemption status = %d: %s", status, payload)
 	}
 
 	// The lost response is recovered by the one permitted retransmission, which
@@ -160,51 +154,55 @@ func TestRecoverySupersedesAnOlderGrantAndRetransmitsOnce(t *testing.T) {
 	}
 }
 
-// Recovery issuance is ordered: the newer approved recovery decides the
-// credential that stays, whichever of the two redeems first, and an older
-// generation cannot replace it afterwards.
-func TestRecoveryIssuanceKeepsTheNewerGeneration(t *testing.T) {
-	environment := start(t)
-	owner := environment.sender(t, "code-order", "openid-order")
+func TestRecoveryApprovalSupersedesOlderGrantBeforeRedemption(t *testing.T) {
+	e := start(t)
+	const subject = "recovery-order"
+	owner := e.sender(t, "owner", subject)
+	association, original := e.paired(t, owner, "Phone")
+	live := receiverConnected(t, e, original.ReceiverToken)
+	older, olderToken := e.approvedRecovery(t, owner, association.ReceiverID, subject, association.PairingID)
+	pairingSocket := e.dial(t, older.SessionID, olderToken)
+	var snapshot protocol.PairingState
+	readFrame(t, pairingSocket, &snapshot)
 
-	association, original := environment.paired(t, owner, "Phone")
-	older, olderToken := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"openid-order", association.PairingID)
-	newer, newerToken := environment.approvedRecovery(t, owner, association.ReceiverID,
-		"openid-order", association.PairingID)
+	newer, newerToken := e.createRecovery(t, association.ReceiverID)
+	e.claimRecovery(t, newer, subject, owner)
 
-	status, first, payload := environment.redeem(t, older.SessionID, olderToken, "op-order-older", 0)
+	if status, _, payload := e.redeem(t, older.SessionID, olderToken, "older-recovery", 0); status != http.StatusGone {
+		t.Fatalf("older redemption following owner approval = %d, want 410 (%d response bytes)", status, len(payload))
+	}
+	readFrame(t, pairingSocket, &snapshot)
+	if snapshot.Session.State != "superseded" {
+		t.Fatalf("older session notification = %q, want superseded", snapshot.Session.State)
+	}
+	requireClose(t, pairingSocket, websocket.StatusPolicyViolation)
+	if status, items, payload := e.listOwnReceivers(t, owner.UserSession.Token); status != http.StatusOK ||
+		len(items) != 1 || items[0].Presence != "online" {
+		t.Fatalf("Receiver presence after older redemption = %d: %s", status, payload)
+	}
+
+	if status, _, payload := e.reportRecovery(t, newer.SessionID, owner.UserSession.Token,
+		`{"keyConfirmation":"confirmed"}`); status != http.StatusOK {
+		t.Fatalf("Sender report = %d: %s", status, payload)
+	}
+	if status, _, payload := e.reportRecovery(t, newer.SessionID, newerToken,
+		retainedReport(association.PairingID)); status != http.StatusOK {
+		t.Fatalf("Receiver report = %d: %s", status, payload)
+	}
+	status, replacement, payload := e.redeem(t, newer.SessionID, newerToken, "newer-recovery", 0)
 	if status != http.StatusOK {
-		t.Fatalf("older redemption status = %d: %s", status, payload)
+		t.Fatalf("newer redemption = %d: %s", status, payload)
 	}
-	status, second, payload := environment.redeem(t, newer.SessionID, newerToken, "op-order-newer", 0)
-	if status != http.StatusOK {
-		t.Fatalf("newer redemption status = %d: %s", status, payload)
-	}
-
-	// Only the newer generation authorizes the shared delivery connection, and
-	// the older session cannot come back with a retransmission.
-	receiverRejected(t, environment, original.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	receiverRejected(t, environment, first.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	receiverConnected(t, environment, second.ReceiverToken)
-	status, _, payload = environment.redeem(t, older.SessionID, olderToken, "op-order-older", 1)
-	if status != http.StatusGone {
-		t.Fatalf("older retransmission after the newer generation = %d, want 410: %s", status, payload)
-	}
-	if state := environment.sessionState(t, older.SessionID); state != "superseded" {
-		t.Errorf("older recovery session state = %q, want superseded", state)
-	}
-
-	// The Pairing both clients kept is still the association that forwards.
-	if state := environment.pairingState(t, association.PairingID); state != "active" {
+	requireClose(t, live, websocket.StatusPolicyViolation)
+	receiverRejected(t, e, original.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
+	receiverConnected(t, e, replacement.ReceiverToken)
+	if state := e.pairingState(t, association.PairingID); state != "active" {
 		t.Errorf("preserved association state = %q, want active", state)
 	}
 }
 
-// Two recoveries of one Receiver whose sessions were created in the same
-// instant are ordered by the issuance that committed first: the one that only
-// finishes afterwards cannot replace the credential that already works,
-// whichever identifier its session happens to carry.
+// For sessions created in the same instant, a committed issuance takes
+// precedence over a later approval, regardless of either session ID.
 func TestRecoveryOfTheSameInstantKeepsTheIssuanceThatCommitted(t *testing.T) {
 	environment := start(t)
 	owner := environment.sender(t, "code-instant", "openid-instant")
@@ -215,16 +213,15 @@ func TestRecoveryOfTheSameInstantKeepsTheIssuanceThatCommitted(t *testing.T) {
 	// The service stamps each session when it creates it, so the equal instant
 	// this test needs is forced below, with the losing session held back until
 	// after the other one redeems.
-	issuing, issuingToken, delayed, delayedToken := first, firstToken, second, secondToken
+	issuing, issuingToken, delayed := first, firstToken, second
 	if delayed.SessionID < issuing.SessionID {
-		issuing, issuingToken, delayed, delayedToken = delayed, delayedToken, issuing, issuingToken
+		issuing, issuingToken, delayed = second, secondToken, first
 	}
 	environment.exec(t, `UPDATE pin_glide.pairing_sessions
 SET created_at = (SELECT created_at FROM pin_glide.pairing_sessions WHERE id = $1)
 WHERE id = $2`, issuing.SessionID, delayed.SessionID)
 
-	// The delayed session has not even been claimed when the other one issues,
-	// so nothing but the ordering of that issuance can refuse it afterwards.
+	// The delayed session is still unclaimed when the other one issues.
 	environment.claimRecovery(t, issuing, "openid-instant", owner)
 	if status, _, payload := environment.reportRecovery(t, issuing.SessionID, owner.UserSession.Token,
 		`{"keyConfirmation":"confirmed"}`); status != http.StatusOK {
@@ -239,25 +236,11 @@ WHERE id = $2`, issuing.SessionID, delayed.SessionID)
 		t.Fatalf("redemption of the same-instant grant = %d, want 200: %s", status, payload)
 	}
 
-	environment.claimRecovery(t, delayed, "openid-instant", owner)
-	if status, _, payload := environment.reportRecovery(t, delayed.SessionID, owner.UserSession.Token,
-		`{"keyConfirmation":"confirmed"}`); status != http.StatusOK {
-		t.Fatalf("delayed Sender recovery report = %d, want 200: %s", status, payload)
-	}
-	status, view, payload := environment.reportRecovery(t, delayed.SessionID, delayedToken,
-		retainedReport(association.PairingID))
-	if status != http.StatusOK {
-		t.Fatalf("delayed Receiver recovery report = %d, want 200: %s", status, payload)
-	}
-	if view.State != "credential_ready" {
-		t.Fatalf("delayed recovery = %+v, want credential_ready", view)
-	}
-	status, _, payload = environment.redeem(t, delayed.SessionID, delayedToken, "op-instant-delayed", 0)
-	if status != http.StatusGone {
-		t.Fatalf("delayed same-instant redemption = %d, want 410: %s", status, payload)
-	}
-	if state := environment.sessionState(t, delayed.SessionID); state != "superseded" {
-		t.Errorf("the delayed same-instant session = %q, want superseded", state)
+	challenge := harness.RecoveryChallenge(t, environment.service, owner.UserSession.Token, delayed.ReceiverID, delayed.SessionID)
+	proof := recoveryProof(t, environment, challenge, "openid-instant", nil)
+	if status, _, payload := environment.claim(t, delayed.SessionID, proof, owner.UserSession.Token); status != http.StatusGone ||
+		decodeProblem(t, payload).Code != "pairing_session_closed" {
+		t.Fatalf("delayed same-instant approval = %d, want pairing_session_closed", status)
 	}
 
 	// The credential the first issuance handed out still authorizes the shared

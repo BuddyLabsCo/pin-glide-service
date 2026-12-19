@@ -157,3 +157,26 @@ func recoveryProof(t *testing.T, e *environment, challenge protocol.LoginChallen
 	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
 	return harness.OwnerProofForChallenge(t, e.casdoor, challenge, harness.FixtureSubject(label), claims)
 }
+
+func TestRecoveryAndAddSenderClaimsShareReceiverLock(t *testing.T) {
+	e := start(t)
+	const subject = "overlapping-claims"
+	owner := e.sender(t, "owner", subject)
+	paired, issued := e.paired(t, owner, "Phone")
+	add, _ := e.addSender(t, paired.ReceiverID, issued.ReceiverToken)
+	recovery, _ := e.createRecovery(t, paired.ReceiverID)
+	credential := owner.UserSession.Token
+	challenge := harness.RecoveryChallenge(t, e.service, credential, recovery.ReceiverID, recovery.SessionID)
+	proof := recoveryProof(t, e, challenge, subject, nil)
+
+	locked := e.lockPairingWork(t, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, paired.ReceiverID)
+	blocker := backendPID(t, locked)
+	approval := e.postAsync(t.Context(), "/v2/pairing-sessions/"+recovery.SessionID+"/authorize", proof, credential)
+	addClaim := e.postAsync(t.Context(), "/v2/pairing-sessions/"+add.SessionID+"/authorize", `{}`, credential)
+	e.waitForBlocked(t, blocker, 2)
+	if err := locked.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, "recovery approval", <-approval, http.StatusOK, "")
+	requireResponse(t, "add Sender claim", <-addClaim, http.StatusOK, "")
+}

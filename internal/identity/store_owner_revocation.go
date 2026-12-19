@@ -46,8 +46,10 @@ func (target OwnerTarget) purpose() string {
 
 func readOwnerContext(ctx context.Context, db *sql.DB, contextID, senderID string, target OwnerTarget) (ownerContext, error) {
 	var binding ownerContext
+	var issuedAt sql.NullTime
+	var expiresAt time.Time
 	err := db.QueryRowContext(ctx, `
-SELECT c.account_id, a.issuer, a.subject, c.nonce_digest, COALESCE(c.issued_at, c.expires_at - interval '5 minutes')
+SELECT c.account_id, a.issuer, a.subject, c.nonce_digest, c.issued_at, c.expires_at
 FROM pin_glide.identity_auth_contexts c
 JOIN pin_glide.identity_accounts a ON a.id = c.account_id
 JOIN pin_glide.identity_sender_registrations s ON s.id = c.sender_id AND s.account_id = a.id
@@ -56,9 +58,15 @@ WHERE c.id = $1 AND c.sender_id = $2 AND c.device_id = $3 AND c.purpose = $4
   AND c.consumed_at IS NULL AND c.expires_at > clock_timestamp()
   AND a.disabled_at IS NULL AND a.issuer IS NOT NULL AND a.subject IS NOT NULL`,
 		contextID, senderID, target.DeviceID, target.purpose(), target.SessionID).
-		Scan(&binding.accountID, &binding.issuer, &binding.subject, &binding.nonceDigest, &binding.issuedAt)
+		Scan(&binding.accountID, &binding.issuer, &binding.subject, &binding.nonceDigest, &issuedAt, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return binding, ErrCredentialInvalid
+	}
+	if err == nil {
+		binding.issuedAt = issuedAt.Time
+		if !issuedAt.Valid {
+			binding.issuedAt = expiresAt.Add(-loginContextLifetime)
+		}
 	}
 	return binding, err
 }

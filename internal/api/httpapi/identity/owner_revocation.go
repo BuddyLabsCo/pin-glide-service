@@ -47,8 +47,8 @@ func RegisterOwner(api huma.API, service *domain.Service, devices DeviceRevocati
 			"- **400** `invalid_request` for malformed JSON.\n" +
 			"- **401** `credential_missing` for absent M, `credential_invalid` for an unknown, revoked or wrongly scoped credential, or `credential_expired` for expired M.\n" +
 			"- **404** `resource_not_found` for an unavailable recovery target or a malformed identifier. Device revocation checks target ownership at completion.\n" +
-			"- **409** `device_registration_revoked` if the acting Sender registration is permanently closed or another Sender has claimed the recovery session.\n" +
-			"- **410** if the recovery session has expired or closed.\n" +
+			"- **409** `device_registration_revoked` if the acting Sender registration is permanently closed, or `pairing_session_claimed` if another Sender has claimed the recovery session.\n" +
+			"- **410** `pairing_session_expired` if the recovery session has expired, or `pairing_session_closed` if it has closed.\n" +
 			"- **422** `validation_failed` if the request does not match the schema.\n" +
 			"- **500** `internal_error` for an unexpected Service failure.\n" +
 			"- **503** `service_unavailable` if Casdoor configuration or storage is unavailable.\n\n" +

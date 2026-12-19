@@ -59,6 +59,11 @@ func (s *Service) SwitchAccountTx(ctx context.Context, tx *sql.Tx, senderID, pre
 	if !presented.ExpiresAt.After(now) {
 		return ErrCredentialExpired
 	}
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM pin_glide.identity_auth_contexts
+WHERE sender_id = $1 AND purpose = 'recover_receiver' AND consumed_at IS NULL`, senderID); err != nil {
+		return err
+	}
 	return revokeSenderCredentials(ctx, tx, senderID, now)
 }
 

@@ -75,6 +75,7 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 		return session, nil
 	}
 
+	var replaced []string
 	err = s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// Account status changes and Sender cleanup cancel grants under
 		// this Account lock. Recheck authority after waiting for them.
@@ -95,10 +96,29 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 			if err != nil {
 				return err
 			}
-			if err := claimSession(ctx, tx, recovery.ID, request.SenderID); err != nil {
+			newer, err := hasNewerGrant(ctx, tx, recovery)
+			if err != nil {
 				return err
 			}
-			return credentialOutcome(consume(tx))
+			if newer {
+				return ErrSessionClosed
+			}
+			// Close earlier recovery sessions before locking the Sender, which
+			// their completion reports can lock while holding a session row.
+			replaced, err = closeReplacedGrants(ctx, tx, recovery, time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			if err := consume(tx); err != nil {
+				return credentialOutcome(err)
+			}
+			return claimSession(ctx, tx, recovery.ID, request.SenderID)
+		}
+		if session.Mode == ModeAddSender {
+			// Recovery locks the Receiver before claiming a session or locking the Sender.
+			if err := lockReceiver(ctx, tx, session.ReceiverID); err != nil {
+				return err
+			}
 		}
 		// The session may have closed or expired while the claim waited.
 		session, err := lockedSessionByID(ctx, tx, request.SessionID)
@@ -115,6 +135,11 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 				err = ErrSessionExpired
 			}
 		}()
+		// Lock the Sender before claimSession takes its foreign-key lock.
+		// Capacity checks also use this lock to serialize reservations.
+		if err := lockSender(ctx, tx, request.SenderID); err != nil {
+			return err
+		}
 		if err := claimSession(ctx, tx, request.SessionID, request.SenderID); err != nil {
 			return err
 		}
@@ -128,6 +153,7 @@ func (s *Service) authorize(ctx context.Context, request AuthorizeRequest, now t
 	if err != nil {
 		return Session{}, storageError(err)
 	}
+	s.sessionsChanged(context.WithoutCancel(ctx), replaced, now)
 	s.sessionChanged(authorized, now)
 	return authorized, nil
 }
@@ -246,12 +272,6 @@ func (s *Service) Resolve(ctx context.Context, token string, now time.Time) (Res
 // to retire, so the working association keeps forwarding until both clients
 // confirm the replacement.
 func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest) error {
-	// The lock serializes this Sender's capacity decisions, so two concurrent
-	// claims cannot both see a free slot, and no claim interleaves with a
-	// replacement committing its activation.
-	if err := lockSender(ctx, tx, request.SenderID); err != nil {
-		return err
-	}
 	if session.Mode == ModeAddSender {
 		// The credential that created this session authenticated one Receiver
 		// of one Account, so only that Account's Senders may claim it.

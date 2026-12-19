@@ -17,7 +17,10 @@ func (s *Service) RecoveryDeadline(ctx context.Context, tx *sql.Tx, senderID str
 }
 
 func lockRecoveryTarget(ctx context.Context, tx *sql.Tx, senderID string, target identity.OwnerTarget) (Session, error) {
-	// Redemption and Receiver revocation lock the Receiver before its sessions.
+	// Take the same Receiver lock as redemption before locking any session rows.
+	if err := lockReceiver(ctx, tx, target.DeviceID); err != nil {
+		return Session{}, err
+	}
 	if err := requireOwnedReceiver(ctx, tx, target.DeviceID, senderID); err != nil {
 		return Session{}, err
 	}

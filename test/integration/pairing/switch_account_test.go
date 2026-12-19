@@ -79,16 +79,7 @@ func TestAccountSwitchSerializesWithRecoveryRedemption(t *testing.T) {
 	const subject = "switch-and-redeem"
 	sender := e.sender(t, "owner", subject)
 	pairing, _ := e.paired(t, sender, "Phone")
-	older, olderToken := e.approvedRecovery(t, sender, pairing.ReceiverID, subject, pairing.PairingID)
-	newer, restricted := e.approvedRecovery(t, sender, pairing.ReceiverID, subject, pairing.PairingID)
-	if older.SessionID > newer.SessionID {
-		older, newer = newer, older
-		restricted = olderToken
-	}
-	if _, err := e.pool.ExecContext(t.Context(), `
-UPDATE pin_glide.pairing_sessions SET created_at = now() - interval '1 minute' WHERE id = $1`, older.SessionID); err != nil {
-		t.Fatal(err)
-	}
+	recovery, restricted := e.approvedRecovery(t, sender, pairing.ReceiverID, subject, pairing.PairingID)
 
 	tx, err := e.pool.BeginTx(t.Context(), nil)
 	if err != nil {
@@ -96,7 +87,7 @@ UPDATE pin_glide.pairing_sessions SET created_at = now() - interval '1 minute' W
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(t.Context(), `
-SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, newer.SessionID); err != nil {
+SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, recovery.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	var blocker int
@@ -107,7 +98,7 @@ SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, newer.Sessi
 	redeemed := make(chan int, 1)
 	go func() {
 		defer close(redeemed)
-		status, _, _ := e.redeem(t, newer.SessionID, restricted, "racing-redemption", 0)
+		status, _, _ := e.redeem(t, recovery.SessionID, restricted, "racing-redemption", 0)
 		redeemed <- status
 	}()
 	redeemBackend := harness.WaitForBlockedBackend(t, e.pool, blocker)
@@ -127,4 +118,25 @@ SELECT id FROM pin_glide.pairing_sessions WHERE id = $1 FOR UPDATE`, newer.Sessi
 	if status := <-switched; status != http.StatusNoContent {
 		t.Errorf("switch returned %d, want 204", status)
 	}
+}
+
+func TestAccountSwitchDiscardsUnusedRecoveryProofs(t *testing.T) {
+	e := start(t)
+	const subject = "switched-owner"
+	sender := e.sender(t, "owner", subject)
+	paired, _ := e.paired(t, sender, "Phone")
+	recovery, _ := e.createRecovery(t, paired.ReceiverID)
+	challenge := harness.RecoveryChallenge(t, e.service, sender.UserSession.Token, recovery.ReceiverID, recovery.SessionID)
+	proof := recoveryProof(t, e, challenge, subject, nil)
+	if status, payload := e.post(t, "/v2/auth/logout", switchAccountBody, sender.UserSession.Token); status != http.StatusNoContent {
+		t.Fatalf("Account switch = %d: %s", status, payload)
+	}
+	var restored bundle
+	harness.SignIn(t, e.service, e.casdoor, subject, &sender.SenderID, &restored)
+
+	status, _, payload := e.claim(t, recovery.SessionID, proof, restored.UserSession.Token)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Fatalf("approval with a proof from before the switch = %d, want credential_invalid", status)
+	}
+	e.claimRecovery(t, recovery, subject, restored)
 }

@@ -142,9 +142,7 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest) (Sessio
 // session's one issuance operation orders the attempts: an equal or lower
 // attempt and a competing operation are superseded, while the one permitted
 // higher attempt may replace a credential no one has proved possession of yet.
-// An older grant whose Receiver already has a credential issued is superseded
-// instead, so a delayed first issuance cannot replace a credential that works,
-// and the grants one issuance replaced are closed with it. A recovery reports
+// An older grant loses to a newer recovery approval or credential issuance. A recovery reports
 // the Receiver whose superseded credential lost its shared delivery access, so
 // the replacement never shares the connection it replaced.
 func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Time) (IssuedCredential, error) {
@@ -223,15 +221,12 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 			// delivery access before the replacement is handed out.
 			supersededAccess = session.ReceiverID
 		}
-		notOlder, err := notOlderIssuance(ctx, tx, session)
+		newer, err := hasNewerGrant(ctx, tx, session)
 		if err != nil {
 			return err
 		}
-		if notOlder {
-			// A session of this Receiver that is not older than this one
-			// already issued the credential that works, so this grant cannot
-			// replace it. The supersession commits with the transaction, and
-			// the caller learns the outcome below.
+		if newer {
+			// Commit the superseded state before reporting the closed grant.
 			stale = true
 			return closeSession(ctx, tx, session, StateSuperseded, now)
 		}

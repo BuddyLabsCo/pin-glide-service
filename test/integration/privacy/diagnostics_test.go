@@ -267,6 +267,7 @@ func refuseSecrets(t *testing.T, where, stored string) {
 	t.Helper()
 
 	for name, secret := range map[string]string{
+		"invalid ID token":   canaryCode,
 		"provider secret":    providerCanary,
 		"OTP":                otpCanary,
 		"SMS text":           smsCanary,

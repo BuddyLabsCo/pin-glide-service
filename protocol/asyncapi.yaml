@@ -79,8 +79,10 @@ channels:
       A recover_receiver session replaces the credential of an existing
       Receiver. Before either side can report, the owning Sender uses the
       HTTPS owner flow with M and a fresh Casdoor proof bound to this Receiver
-      and Pairing Session. Both authenticated reports identify surviving keys: the approving Sender reports
-      whether it still holds the key of its own association, and the Receiver
+      and Pairing Session. Approval supersedes older grants and closes their
+      Pairing channels. The current delivery connection continues until
+      redemption. The approving Sender reports whether it still holds the key
+      of its own association, and the Receiver
       side reports the Pairing IDs it still holds, which preserves exactly
       those associations and removes the Receiver's other ones. An association
       the approving Sender no longer holds a key for does not survive the
