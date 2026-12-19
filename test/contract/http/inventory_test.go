@@ -28,6 +28,7 @@ var httpInventory = []string{
 	"POST /v2/auth/login/complete",
 	"POST /v2/auth/login/init",
 	"POST /v2/auth/owner/init",
+	"POST /v2/webhooks/casdoor",
 }
 
 func TestPublishedHTTPDescriptionCarriesTheAdoptedInventory(t *testing.T) {

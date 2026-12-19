@@ -58,6 +58,30 @@ components:
         - code
         - detail
       type: object
+    CasdoorWebhookRecord:
+      additionalProperties: true
+      properties:
+        action:
+          description: Account lifecycle action
+          enum:
+            - forbid-user
+            - unforbid-user
+            - update-user
+            - delete-user
+          type: string
+        name:
+          description: Opaque Casdoor audit record identifier preserved across delivery retries
+          type: string
+        object:
+          description: JSON-encoded user object carrying the stable UUID in id and the Organization in owner
+          type: string
+        organization:
+          description: Organization of the Casdoor audit record
+          type: string
+      required:
+        - organization
+        - action
+      type: object
     CompleteRequest:
       additionalProperties: false
       properties:
@@ -774,6 +798,11 @@ components:
       description: One service credential in the Authorization header. The operation states which credential it accepts.
       scheme: bearer
       type: http
+    casdoorWebhookSecret:
+      description: Independent shared secret configured for the Casdoor Webhook.
+      in: header
+      name: X-Casdoor-Webhook-Secret
+      type: apiKey
 info:
   description: The Pin Glide service HTTP surface. Whole-request failures carry an RFC 9457 problem detail with a stable machine-readable code; credentials belong in the Authorization header, never in a URL.
   title: Pin Glide Service API
@@ -1908,6 +1937,66 @@ paths:
       security:
         - bearerAuth: []
       summary: List the Account's unrevoked Sender registrations
+      tags:
+        - identity
+  /v2/webhooks/casdoor:
+    post:
+      description: Authenticates the Casdoor source and Organization, then checks current status by stable UUID. Returns 200 after committing reconciliation or recognizing a completed delivery. An unidentifiable notification returns 422 for operator review. Inconclusive lookups return 503 for automatic retry.
+      operationId: PostCasdoorWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CasdoorWebhookRecord"
+        required: true
+      responses:
+        "200":
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - casdoorWebhookSecret: []
+      summary: Reconcile a Casdoor Account lifecycle notification
       tags:
         - identity
 servers:

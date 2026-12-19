@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
 	deliveryapi "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/delivery"
 	identityapi "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
 	modelapi "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/model"
@@ -33,6 +34,7 @@ type Dependencies struct {
 	Identity       *identity.Service
 	LoginDiscovery identity.LoginDiscovery
 	LoginVerifier  identity.LoginVerifier
+	CasdoorWebhook *casdoor.WebhookSource
 	Model          *model.Service
 	Pairing        *pairing.Service
 	Delivery       *delivery.Service
@@ -106,6 +108,7 @@ func newAPI(mux *http.ServeMux, dependencies Dependencies) huma.API {
 	identityapi.RegisterOwnerRevocation(api, dependencies.Identity, dependencies.Pairing, dependencies.LoginDiscovery, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx)
 	identityapi.RegisterLoginInit(api, dependencies.Identity, dependencies.LoginDiscovery, dependencies.Logger)
 	identityapi.RegisterLoginComplete(api, dependencies.Identity, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Logger)
+	identityapi.RegisterCasdoorWebhook(api, dependencies.Identity, dependencies.CasdoorWebhook, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Logger)
 	modelapi.Register(api, dependencies.Model)
 	deliveryapi.Register(api, dependencies.Delivery)
 	pairingapi.Register(api, pairingapi.Handlers{

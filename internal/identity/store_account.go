@@ -41,12 +41,12 @@ func scanAccountProfile(ctx context.Context, db qrm.Queryable, statement postgre
 	return AccountProfile{AccountID: row.ID, Nickname: row.Nickname, AvatarURL: row.AvatarURL}, err
 }
 
-func markAccountDisabled(ctx context.Context, tx *sql.Tx, proof VerifiedLogin, now time.Time) (string, error) {
+func markAccountDisabled(ctx context.Context, tx *sql.Tx, issuer, subject string, now time.Time) (string, error) {
 	var accountID string
 	err := tx.QueryRowContext(ctx, `
 UPDATE pin_glide.identity_accounts SET disabled_at = COALESCE(disabled_at, $3)
 WHERE issuer = $1 AND subject = $2
-RETURNING id`, proof.Issuer, proof.Subject, now).Scan(&accountID)
+RETURNING id`, issuer, subject, now).Scan(&accountID)
 	return accountID, err
 }
 
@@ -61,5 +61,12 @@ WHERE account_id = $1 ORDER BY id FOR UPDATE`, accountID); err != nil {
 UPDATE pin_glide.identity_credentials SET revoked_at = $2
 WHERE sender_id IN (SELECT id FROM pin_glide.identity_sender_registrations WHERE account_id = $1)
   AND revoked_at IS NULL`, accountID, now)
+	return err
+}
+
+func markAccountActive(ctx context.Context, tx *sql.Tx, issuer, subject string) error {
+	_, err := tx.ExecContext(ctx, `
+UPDATE pin_glide.identity_accounts SET disabled_at = NULL
+WHERE issuer = $1 AND subject = $2 AND disabled_at IS NOT NULL`, issuer, subject)
 	return err
 }

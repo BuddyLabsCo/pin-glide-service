@@ -122,7 +122,7 @@ func (s *Service) CompleteLogin(ctx context.Context, request LoginRequest, verif
 }
 
 func (s *Service) lockAccountStatus(subject string) func() {
-	lock := &s.loginStatusLocks[maphash.String(statusLockSeed, subject)%uint64(len(s.loginStatusLocks))]
+	lock := &s.accountStatusLocks[maphash.String(statusLockSeed, subject)%uint64(len(s.accountStatusLocks))]
 	lock.Lock()
 	return lock.Unlock
 }
@@ -132,13 +132,13 @@ func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifi
 	if err != nil || active {
 		return err
 	}
-	if err := s.disableAccount(ctx, proof, disable); err != nil {
+	if err := s.disableAccount(ctx, proof.Issuer, proof.Subject, disable); err != nil {
 		return err
 	}
 	return ErrCredentialInvalid
 }
 
-func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disable DisableAccount) error {
+func (s *Service) disableAccount(ctx context.Context, issuer, subject string, disable DisableAccount) error {
 	// A confirmed status applies even if the client stops waiting for login.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -147,29 +147,36 @@ func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disab
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := time.Now().UTC()
-	accountID, err := markAccountDisabled(ctx, tx, proof, now)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	notify, err := disableAccountTx(ctx, tx, issuer, subject, time.Now().UTC(), disable)
 	if err != nil {
-		return err
-	}
-
-	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
-		return err
-	}
-
-	notify, err := disable(ctx, tx, accountID, now)
-	if err != nil {
-		return err
-	}
-	if err := revokeAccountSenderCredentials(ctx, tx, accountID, now); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	notify()
+	if notify != nil {
+		notify()
+	}
 	return nil
+}
+
+func disableAccountTx(ctx context.Context, tx *sql.Tx, issuer, subject string, now time.Time, disable DisableAccount) (func(), error) {
+	accountID, err := markAccountDisabled(ctx, tx, issuer, subject, now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := invalidateOwnerContexts(ctx, tx, accountID); err != nil {
+		return nil, err
+	}
+	notify, err := disable(ctx, tx, accountID, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := revokeAccountSenderCredentials(ctx, tx, accountID, now); err != nil {
+		return nil, err
+	}
+	return notify, nil
 }

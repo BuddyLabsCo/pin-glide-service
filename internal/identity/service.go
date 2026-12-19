@@ -17,9 +17,9 @@ import (
 // Service implements Account mapping, Sender login and credential resolution
 // over PostgreSQL.
 type Service struct {
-	pool             *sql.DB
-	providers        map[ProviderKind]Provider
-	loginStatusLocks [64]sync.Mutex
+	pool               *sql.DB
+	providers          map[ProviderKind]Provider
+	accountStatusLocks [64]sync.Mutex
 }
 
 // NewService composes the identity service on pool. A provider that is absent

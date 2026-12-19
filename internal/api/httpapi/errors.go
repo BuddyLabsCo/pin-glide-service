@@ -313,6 +313,7 @@ var businessOutcomes = []struct {
 	{identity.ErrDeviceNameInvalid, protocol.ValidationFailed},
 	{identity.ErrStorageUnavailable, protocol.ServiceUnavailable},
 	{identity.ErrLoginIntegrationUnavailable, protocol.ServiceUnavailable},
+	{identity.ErrWebhookUnidentifiable, protocol.ValidationFailed},
 	{model.ErrConfigurationUnavailable, protocol.ModelConfigurationUnavailable},
 	{model.ErrProvider, protocol.ModelProviderError},
 	{model.ErrStorageUnavailable, protocol.ServiceUnavailable},

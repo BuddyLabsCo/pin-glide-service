@@ -35,6 +35,7 @@ func (p policy) target() string { return p.schema + "." + p.table }
 var retainedTargets = []policy{
 	{"pin_glide", "delivery_deliveries", 7, "created_at"},
 	{"pin_glide", "identity_auth_contexts", 7, "expires_at"},
+	{"pin_glide", "identity_casdoor_webhook_receipts", 7, "completed_at"},
 	{"pin_glide", "identity_credentials", 7, "expires_at"},
 	{"pin_glide", "identity_refresh_operations", 7, "expires_at"},
 	{"pin_glide", "pairing_sessions", 7, "expires_at"},
@@ -139,6 +140,10 @@ VALUES ('context-old', 'nonce-digest-old', 'login', $1),
        ('context-fresh', 'nonce-digest-fresh', 'login', $2)`,
 		now.AddDate(0, 0, -8), now.AddDate(0, 0, -6))
 	environment.exec(t, `
+INSERT INTO pin_glide.identity_casdoor_webhook_receipts (record_digest, completed_at)
+VALUES ('receipt-old', $1), ('receipt-fresh', $2)`,
+		now.AddDate(0, 0, -8), now.AddDate(0, 0, -6))
+	environment.exec(t, `
 INSERT INTO pin_glide.identity_credentials
     (sender_id, family_id, scope, token_digest, issued_at, expires_at)
 VALUES ($1, 'family-policy', 'refresh', 'digest-old', $2, $2),
@@ -192,6 +197,8 @@ VALUES (1, current_database(), current_user, 'retention-probe-old', 'succeeded',
 		    WHERE token_digest = 'digest-old'`,
 		"auth context": `SELECT count(*) FROM pin_glide.identity_auth_contexts
 		    WHERE id = 'context-old'`,
+		"Casdoor Webhook receipt": `SELECT count(*) FROM pin_glide.identity_casdoor_webhook_receipts
+		    WHERE record_digest = 'receipt-old'`,
 		"refresh operation": `SELECT count(*) FROM pin_glide.identity_refresh_operations
 		    WHERE operation_id = 'operation-old'`,
 		"Pairing Session": `SELECT count(*) FROM pin_glide.pairing_sessions
@@ -214,6 +221,8 @@ VALUES (1, current_database(), current_user, 'retention-probe-old', 'succeeded',
 		    WHERE token_digest = 'digest-fresh'`,
 		"auth context": `SELECT count(*) FROM pin_glide.identity_auth_contexts
 		    WHERE id = 'context-fresh'`,
+		"Casdoor Webhook receipt": `SELECT count(*) FROM pin_glide.identity_casdoor_webhook_receipts
+		    WHERE record_digest = 'receipt-fresh'`,
 		"refresh operation": `SELECT count(*) FROM pin_glide.identity_refresh_operations
 		    WHERE operation_id = 'operation-fresh'`,
 		"Pairing Session": `SELECT count(*) FROM pin_glide.pairing_sessions
