@@ -23,8 +23,6 @@ type identityAccountsTable struct {
 	AppID      postgres.ColumnString     // Legacy provider application ID.
 	OpenID     postgres.ColumnString     // Legacy provider OpenID.
 	UnionID    postgres.ColumnString     // Optional provider UnionID, recorded only; it never merges Accounts.
-	Nickname   postgres.ColumnString     // Legacy QQ display nickname.
-	AvatarURL  postgres.ColumnString     // Legacy QQ avatar URL.
 	CreatedAt  postgres.ColumnTimestampz // When the Account was first created.
 	Issuer     postgres.ColumnString     // Issuer of the verified Casdoor identity.
 	Subject    postgres.ColumnString     // Stable UUID of the verified Casdoor identity.
@@ -75,14 +73,12 @@ func newIdentityAccountsTableImpl(schemaName, tableName, alias string) identityA
 		AppIDColumn      = postgres.StringColumn("app_id")
 		OpenIDColumn     = postgres.StringColumn("open_id")
 		UnionIDColumn    = postgres.StringColumn("union_id")
-		NicknameColumn   = postgres.StringColumn("nickname")
-		AvatarURLColumn  = postgres.StringColumn("avatar_url")
 		CreatedAtColumn  = postgres.TimestampzColumn("created_at")
 		IssuerColumn     = postgres.StringColumn("issuer")
 		SubjectColumn    = postgres.StringColumn("subject")
 		DisabledAtColumn = postgres.TimestampzColumn("disabled_at")
-		allColumns       = postgres.ColumnList{IDColumn, ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, NicknameColumn, AvatarURLColumn, CreatedAtColumn, IssuerColumn, SubjectColumn, DisabledAtColumn}
-		mutableColumns   = postgres.ColumnList{ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, NicknameColumn, AvatarURLColumn, CreatedAtColumn, IssuerColumn, SubjectColumn, DisabledAtColumn}
+		allColumns       = postgres.ColumnList{IDColumn, ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, CreatedAtColumn, IssuerColumn, SubjectColumn, DisabledAtColumn}
+		mutableColumns   = postgres.ColumnList{ProviderColumn, AppIDColumn, OpenIDColumn, UnionIDColumn, CreatedAtColumn, IssuerColumn, SubjectColumn, DisabledAtColumn}
 		defaultColumns   = postgres.ColumnList{CreatedAtColumn}
 	)
 
@@ -95,8 +91,6 @@ func newIdentityAccountsTableImpl(schemaName, tableName, alias string) identityA
 		AppID:      AppIDColumn,
 		OpenID:     OpenIDColumn,
 		UnionID:    UnionIDColumn,
-		Nickname:   NicknameColumn,
-		AvatarURL:  AvatarURLColumn,
 		CreatedAt:  CreatedAtColumn,
 		Issuer:     IssuerColumn,
 		Subject:    SubjectColumn,

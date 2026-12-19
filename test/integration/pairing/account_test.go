@@ -3,15 +3,20 @@
 package pairing_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
@@ -20,33 +25,62 @@ import (
 // Account reads accept current R without proving connection possession. A
 // redemption retry must still work, and the replaced R must lose read access.
 func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
-	e := start(t)
+	var logs bytes.Buffer
+	e := startWithLogger(t, observability.NewLogger(&logs, "integration"))
 	owner := e.qqSender(t, "owner", "owner")
+	ownerSubject := harness.FixtureSubject("qq", "qq-app", "owner")
 	foreign := e.qqSender(t, "foreign", "foreign")
+	foreignSubject := harness.FixtureSubject("qq", "qq-app", "foreign")
 	ready, restricted := e.readySession(t, owner)
 	status, issued, payload := e.redeem(t, ready.SessionID, restricted, "account-grant", 0)
 	if status != http.StatusOK {
 		t.Fatalf("redeem = %d: %s", status, payload)
 	}
-	assertAccount(t, e, issued.ReceiverToken, owner.AccountID, nil, nil)
-	assertAccount(t, e, owner.UserSession.Token, owner.AccountID, nil, nil)
-	assertAccount(t, e, foreign.UserSession.Token, foreign.AccountID, nil, nil)
+	assertAccount(t, e, issued.ReceiverToken, ownerSubject)
+	assertAccount(t, e, owner.UserSession.Token, ownerSubject)
+	assertAccount(t, e, foreign.UserSession.Token, foreignSubject)
+	before := e.casdoor.StatusLookups.Load()
 	assertAccountRejected(t, e, restricted)
+	if e.casdoor.StatusLookups.Load() != before {
+		t.Fatal("restricted credential reached Casdoor")
+	}
 
-	// Even the oldest stored display data remains readable while QQ is
-	// unavailable; no timestamp can make a read refresh or erase the cache.
-	e.exec(t, `UPDATE pin_glide.identity_accounts SET created_at = now() - interval '8 days',
-		nickname = 'Old name', avatar_url = 'https://qq.example/old' WHERE id = $1`, owner.AccountID)
-	e.qq.Fail("owner", identity.ErrIdentityProvider)
-	assertAccount(t, e, issued.ReceiverToken, owner.AccountID, "Old name", "https://qq.example/old")
-	assertAccount(t, e, owner.UserSession.Token, owner.AccountID, "Old name", "https://qq.example/old")
+	marker := "delayed-profile-" + rand.Text()
+	e.casdoor.Profile.Store(map[string]any{"displayName": marker})
+	observed, release := e.casdoor.PauseNextStatusLookup()
+	defer release()
+	pending := make(chan blockedResponse, 1)
+	ctx := t.Context()
+	go func() {
+		status, payload, err := e.doRequest(ctx, http.MethodGet, "/v2/self/account", "", issued.ReceiverToken)
+		pending <- blockedResponse{status, payload, err}
+	}()
+	select {
+	case <-observed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Receiver's profile request did not reach Casdoor")
+	}
 
 	status, replacement, payload := e.redeem(t, ready.SessionID, restricted, "account-grant", 1)
 	if status != http.StatusOK {
 		t.Fatalf("lookup consumed issuance grant: %d: %s", status, payload)
 	}
+	release()
+	delayed := <-pending
+	requireResponse(t, "profile after Receiver credential replacement", delayed, http.StatusUnauthorized, "credential_invalid")
+	if bytes.Contains(delayed.body, []byte(marker)) || bytes.Contains(delayed.body, []byte(ownerSubject)) {
+		t.Fatal("superseded Receiver received profile data")
+	}
+	if e.count(t, `SELECT count(*) FROM pin_glide.identity_accounts a WHERE strpos(to_jsonb(a)::text, $1) > 0`, marker) != 0 {
+		t.Error("Account storage retained the delayed profile")
+	}
+	e.casdoor.Profile.Store(map[string]any{})
+	before = e.casdoor.StatusLookups.Load()
 	assertAccountRejected(t, e, issued.ReceiverToken)
-	assertAccount(t, e, replacement.ReceiverToken, owner.AccountID, "Old name", "https://qq.example/old")
+	if e.casdoor.StatusLookups.Load() != before {
+		t.Fatal("superseded credential reached Casdoor")
+	}
+	assertAccount(t, e, replacement.ReceiverToken, ownerSubject)
 	status, payload = e.post(t, "/v2/messages", `{"messageId":"receiver-cannot-upload","items":[]}`, replacement.ReceiverToken)
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("R upload = %d: %s, want 401 credential_invalid", status, payload)
@@ -58,8 +92,8 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 		t.Fatal("restore replaced device identity")
 	}
 	assertAccountRejected(t, e, owner.UserSession.Token)
-	assertAccount(t, e, replacement.ReceiverToken, owner.AccountID, "Old name", "https://qq.example/old")
-	assertAccount(t, e, restored.UserSession.Token, owner.AccountID, "Old name", "https://qq.example/old")
+	assertAccount(t, e, replacement.ReceiverToken, ownerSubject)
+	assertAccount(t, e, restored.UserSession.Token, ownerSubject)
 	status, associations, payload := e.listOwnReceivers(t, restored.UserSession.Token)
 	if status != http.StatusOK || len(associations) != 1 || associations[0].PairingID != ready.PairingID || associations[0].Presence != "offline" {
 		t.Fatalf("lookup/login changed Pairing or presence: %d %+v: %s", status, associations, payload)
@@ -71,26 +105,97 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 		t.Fatalf("revoke = %d: %s", status, payload)
 	}
 	assertAccountRejected(t, e, replacement.ReceiverToken)
+	assertProfileAbsentFromDiagnostics(t, e, &logs, decodeProblem(t, delayed.body).RequestID, marker)
 }
 
-func assertAccount(t *testing.T, e *environment, credential, accountID string, nickname, avatar any) {
+func assertProfileAbsentFromDiagnostics(t *testing.T, e *environment, logs *bytes.Buffer, requestID, marker string) {
+	t.Helper()
+	if err := e.service.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if requestID == "" || !bytes.Contains(logs.Bytes(), []byte(requestID)) ||
+		e.count(t, `SELECT count(*) FROM pin_glide.service_diagnostics WHERE request_id = $1 AND code = 401`, requestID) != 1 {
+		t.Fatal("missing log or persisted diagnostic for the denied profile request")
+	}
+	if bytes.Contains(logs.Bytes(), []byte(marker)) {
+		t.Error("service logs retained the delayed profile")
+	}
+	if e.count(t, `SELECT count(*) FROM pin_glide.service_diagnostics d WHERE strpos(to_jsonb(d)::text, $1) > 0`, marker) != 0 {
+		t.Error("persisted diagnostics retained the delayed profile")
+	}
+}
+
+func assertAccount(t *testing.T, e *environment, credential, subject string) {
 	t.Helper()
 	// Extra query parameters cannot select a foreign Account.
-	status, payload := e.request(t, http.MethodGet, "/v1/self/account?accountId=foreign", "", credential)
+	status, payload := e.request(t, http.MethodGet, "/v2/self/account?accountId=foreign", "", credential)
 	var body map[string]any
 	if err := json.Unmarshal(payload, &body); err != nil {
 		t.Fatal(err)
 	}
-	if status != http.StatusOK || len(body) != 3 || body["accountId"] != accountID || body["nickname"] != nickname || body["avatarUrl"] != avatar {
-		t.Fatalf("own Account = %d: %s, want %s/%v/%v", status, payload, accountID, nickname, avatar)
+	if status != http.StatusOK || len(body) != 6 || body["sub"] != subject {
+		t.Fatalf("own Account = %d: %s, want subject %s", status, payload, subject)
 	}
 }
 
 func assertAccountRejected(t *testing.T, e *environment, credential string) {
 	t.Helper()
-	status, payload := e.request(t, http.MethodGet, "/v1/self/account", "", credential)
+	status, payload := e.request(t, http.MethodGet, "/v2/self/account", "", credential)
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("rejected Account credential = %d: %s", status, payload)
+	}
+}
+
+func TestOwnAccountPreservesAuthorityOnAmbiguousStatus(t *testing.T) {
+	e := start(t)
+	const openID = "conflicting-account-status"
+	owner := e.sender(t, "", openID)
+	_, issued := e.paired(t, owner, "Receiver")
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	user := fmt.Sprintf(`{"id":%q,"owner":"buddylabs","isForbidden":false,"isDeleted":false`, subject)
+	prefix := `{"status":"ok","data":` + user
+	for _, reply := range []string{
+		prefix + `},"data":null}`,
+		`{"status":"error","status":"ok","data":null}`,
+		`{"status":"ok","data":{"id":"other",` + strings.TrimPrefix(user, "{") + `}}`,
+		`{"status":"ok","data":{"owner":"other",` + strings.TrimPrefix(user, "{") + `}}`,
+		prefix + `,"isForbidden":true}}`,
+		prefix + `,"IsDeleted":true}}`,
+		strings.Replace(prefix, `"isForbidden":false`, `"is_forbidden":true`, 1) + `}}`,
+	} {
+		e.casdoor.RawStatusReply.Store(&reply)
+		status, body := e.request(t, http.MethodGet, "/v2/self/account", "", issued.ReceiverToken)
+		if status != http.StatusServiceUnavailable || decodeProblem(t, body).Code != "service_unavailable" {
+			t.Fatalf("ambiguous Casdoor status returned %d: %s", status, body)
+		}
+	}
+	e.casdoor.RawStatusReply.Store(nil)
+	if status, body := e.request(t, http.MethodGet, "/v2/self/senders", "", owner.UserSession.Token); status != http.StatusOK {
+		t.Fatalf("Sender inventory after conflicting status = %d: %s", status, body)
+	}
+	assertAccount(t, e, issued.ReceiverToken, subject)
+}
+
+func TestOwnAccountAppliesConfirmedInactivity(t *testing.T) {
+	e := start(t)
+	for _, fault := range []string{"disabled", "deleted", "absent"} {
+		t.Run(fault, func(t *testing.T) {
+			owner := e.sender(t, "", fault)
+			second := e.sender(t, "", fault)
+			active, issued := e.paired(t, owner, "Receiver")
+			connection := receiverConnected(t, e, issued.ReceiverToken)
+			e.casdoor.StatusFault.Store(fault)
+			assertAccountRejected(t, e, issued.ReceiverToken)
+			requireClose(t, connection, websocket.StatusPolicyViolation)
+			assertSenderBundleRevoked(t, e, owner)
+			assertSenderBundleRevoked(t, e, second)
+
+			e.casdoor.StatusFault.Store("")
+			subject := harness.FixtureSubject("wechat", "wx-app", fault)
+			restored := restoreSenderWithPairing(t, e, subject, owner, active)
+			assertAccount(t, e, restored.UserSession.Token, subject)
+			assertAccountRejected(t, e, issued.ReceiverToken)
+		})
 	}
 }
 
@@ -149,8 +254,8 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 		requireClose(t, session.socket, websocket.StatusPolicyViolation)
 	}
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	assertAccountRejected(t, e, owner.UserSession.Token)
-	assertAccountRejected(t, e, second.UserSession.Token)
+	assertSenderInventoryRejected(t, e, owner.UserSession.Token)
+	assertSenderInventoryRejected(t, e, second.UserSession.Token)
 	recoveryRequest := `{"mode":"recover_receiver","receiverId":"` + active.ReceiverID + `"}`
 	if status, _ := e.post(t, "/v2/pairing-sessions", recoveryRequest, ""); status != http.StatusNotFound {
 		t.Fatalf("creating recovery for the inactive Account returned %d, want 404", status)
@@ -189,7 +294,7 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	restored := restoreSenderWithPairing(t, e, subject, owner, active)
 	restoredSecond := restoreSenderWithPairing(t, e, subject, second, secondPairing)
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-	assertAccountRejected(t, e, owner.UserSession.Token)
+	assertSenderInventoryRejected(t, e, owner.UserSession.Token)
 	closedProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Closed Sender", &closed.SenderID)
 	if status, payload := e.post(t, harness.LoginPath, closedProof, ""); status != http.StatusConflict || decodeProblem(t, payload).Code != "device_registration_revoked" {
 		t.Fatalf("restoring the individually closed Sender returned %d", status)
@@ -210,8 +315,8 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 		}
 		requireClose(t, live, websocket.StatusPolicyViolation)
 		receiverRejected(t, e, receiver.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
-		assertAccountRejected(t, e, restored.UserSession.Token)
-		assertAccountRejected(t, e, restoredSecond.UserSession.Token)
+		assertSenderInventoryRejected(t, e, restored.UserSession.Token)
+		assertSenderInventoryRejected(t, e, restoredSecond.UserSession.Token)
 		e.casdoor.StatusFault.Store("")
 		restored = restoreSenderWithPairing(t, e, subject, owner, active)
 		restoredSecond = restoreSenderWithPairing(t, e, subject, second, secondPairing)
@@ -236,8 +341,8 @@ func TestOwnerRevocationAppliesConfirmedInactivity(t *testing.T) {
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
 		t.Fatalf("owner proof for inactive Account = %d, want 401 credential_invalid: %s", status, payload)
 	}
-	assertAccountRejected(t, e, actor.UserSession.Token)
-	assertAccountRejected(t, e, target.UserSession.Token)
+	assertSenderInventoryRejected(t, e, actor.UserSession.Token)
+	assertSenderInventoryRejected(t, e, target.UserSession.Token)
 	requireClose(t, connection, websocket.StatusPolicyViolation)
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 

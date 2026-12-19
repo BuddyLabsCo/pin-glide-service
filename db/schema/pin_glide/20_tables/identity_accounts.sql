@@ -4,8 +4,6 @@ CREATE TABLE IF NOT EXISTS pin_glide.identity_accounts (
     app_id text,
     open_id text,
     union_id text,
-    nickname text,
-    avatar_url text,
     created_at timestamptz NOT NULL DEFAULT now(),
     issuer text,
     subject uuid,
@@ -43,10 +41,6 @@ COMMENT ON COLUMN pin_glide.identity_accounts.open_id
 IS 'Legacy provider OpenID.';
 COMMENT ON COLUMN pin_glide.identity_accounts.union_id
 IS 'Optional provider UnionID, recorded only; it never merges Accounts.';
-COMMENT ON COLUMN pin_glide.identity_accounts.nickname
-IS 'Legacy QQ display nickname.';
-COMMENT ON COLUMN pin_glide.identity_accounts.avatar_url
-IS 'Legacy QQ avatar URL.';
 COMMENT ON COLUMN pin_glide.identity_accounts.issuer
 IS 'Issuer of the verified Casdoor identity.';
 COMMENT ON COLUMN pin_glide.identity_accounts.subject

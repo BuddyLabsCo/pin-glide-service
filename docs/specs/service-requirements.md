@@ -24,7 +24,7 @@ No offline ciphertext backlog, historical SMS API, server-side inference, additi
 - Confirmed disablement, soft deletion and conclusive absence apply the same Account status rule. The Service revokes every device credential, cancels unfinished Pairing work, and ends affected WebSocket connections with code 1008. Device Registrations and established Pairings remain available. An inconclusive lookup returns 503 and leaves local authority intact.
 - Casdoor lifecycle Webhooks authenticate with a shared secret and must match the configured Organization. The Service acknowledges completed and duplicate deliveries, checks current status by stable UUID, and flags unidentifiable events. A late notification uses current status. Inconclusive lookups return 503 for Casdoor to retry. Operators inspect terminal failures in Casdoor.
 - A verified login can restore a Sender when Casdoor confirms the same UUID is active again. Old credentials stay revoked, and individually closed Device Registrations stay closed.
-- `GET /v1/self/account` accepts Sender M or an active current-generation Receiver R. It returns the internal Account ID and any existing legacy display fields. New Accounts have null display fields.
+- `GET /v2/self/account` accepts Sender M or an active current-generation Receiver R. The credential determines the Account. Service looks up its verified UUID in the configured Casdoor Organization using HTTP Basic over HTTPS. It uses the login Application's client ID and server-only secret. Service applies the Account status rule and rechecks the credential before returning profile fields. It keeps no profile cache. Successful reads leave Receiver Presence and issuance grants intact.
 - Service assigns a distinct registration ID to each app installation. Omit `senderId` to register a new Sender. With a saved ID, Service restores only an owned active registration.
 - Ordinary Sender logout stops new local forwarding and revokes its service credentials while preserving its Pairings and local pairing keys.
 - Account switching revokes the old Sender credentials, removes that Sender's own Pairings, clears its old local identity/keys, and creates a new registration.
@@ -216,7 +216,7 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | POST /v2/auth/refresh | F in body | Rotate Sender bundle using operationId and attempt |
 | POST /v2/auth/logout | One Sender M, U or F. Account switching requires M | Revoke the Sender's family. Account switching also removes its Pairings and cancels unfinished Pairing work. |
 | GET /v2/self/senders | M | List the Account's unrevoked Sender registrations |
-| GET /v1/self/account | M or active current-generation R | Own Account identity and cached display profile |
+| GET /v2/self/account | M or active current-generation R | Own Account’s live Casdoor profile |
 | GET /v2/self/receivers | M | Own Receiver list, aliases and presence |
 | PATCH /v2/self/pairings/{id} | M | Rename own association alias |
 | DELETE /v2/self/pairings/{id} | M | Remove own association only |
@@ -239,7 +239,7 @@ Sender ID and Receiver ID are the deviceId of their respective registration role
 Common response objects:
 
 - CredentialBundle: accountId, senderId, userSession {token, expiresAt}, uploader {token, expiresAt}, refresh {token, expiresAt}. All fields are required. Expirations are RFC 3339 UTC and reflect the actual issued credentials.
-- AccountProfile: accountId, nickname, avatarUrl. All fields are present; nickname and avatarUrl are nullable. accountId is the internal service Account ID, never a numeric QQ number or OpenID. The response contains no provider credentials.
+- AccountProfile contains `sub`, `name`, `preferred_username`, `picture`, `email` and `email_verified`. All six fields are present. `sub` is the verified Casdoor UUID. Unavailable optional values are null. The response uses `Cache-Control: no-store`.
 - ReceiverAssociation: receiverId, pairingId, alias, presence (online/offline), stateChangedAt. alias is the current Sender's own string, initially empty if unset. Only active own associations appear in the list; pending reservations are represented by their Pairing Sessions.
 - PairingSessionView: sessionId, mode, receiverId, state, expiresAt, senderConfirmed, receiverConfirmed, senderId once claimed, and pairingId when a new/replacement Pairing has been allocated. It contains no raw credential, QR PSK, client private key or message key.
 - DeliveryView: receiverId, pairingId, status, createdAt, completedAt when terminal, and error for terminal failures. status may be processing only in a metadata query; synchronous upload 207 results remain terminal. Input index belongs to an upload response, not a Delivery's persistent identity.
@@ -253,7 +253,7 @@ Common response objects:
 | POST /v2/auth/refresh | refreshToken, operationId, attempt (0 or 1) | 200 CredentialBundle plus the accepted operationId and attempt |
 | POST /v2/auth/logout | Optional mode: logout or switch_account, default logout; refreshToken when using F | 204; logout revokes the current Sender's credentials and preserves Pairings; switch_account also removes its Pairings and requires M management authority |
 | GET /v2/self/senders | No body; current Sender M | 200 {items: SenderRegistration[]}; complete Account inventory of unrevoked Senders, including self and logged-out registrations |
-| GET /v1/self/account | No body or Account selector | 200 AccountProfile; 401 credential_missing/credential_invalid/credential_expired, 409 device_registration_revoked for a revoked Sender, 503 service_unavailable |
+| GET /v2/self/account | No body or Account selector | 200 AccountProfile; 401 credential_missing/credential_invalid/credential_expired, 409 device_registration_revoked for a revoked Sender, 503 service_unavailable |
 | GET /v2/self/receivers | No body | 200 {items: ReceiverAssociation[]} |
 | PATCH /v2/self/pairings/{id} | alias string | 200 ReceiverAssociation with the updated own alias |
 | DELETE /v2/self/pairings/{id} | No body | 204; remove only the current Sender's association |

@@ -19,8 +19,6 @@ type IdentityAccounts struct {
 	AppID      *string    // Legacy provider application ID.
 	OpenID     *string    // Legacy provider OpenID.
 	UnionID    *string    // Optional provider UnionID, recorded only; it never merges Accounts.
-	Nickname   *string    // Legacy QQ display nickname.
-	AvatarURL  *string    // Legacy QQ avatar URL.
 	CreatedAt  time.Time  // When the Account was first created.
 	Issuer     *string    // Issuer of the verified Casdoor identity.
 	Subject    *uuid.UUID // Stable UUID of the verified Casdoor identity.

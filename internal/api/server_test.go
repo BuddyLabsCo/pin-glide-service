@@ -99,7 +99,7 @@ func TestServeAnswersRoutingFallbacksWithProblems(t *testing.T) {
 		}
 	})
 
-	for _, path := range []string{"/v1/self/account", "/v2/messages/example"} {
+	for _, path := range []string{"/v2/self/account", "/v2/messages/example"} {
 		t.Run("uncacheable "+path, func(t *testing.T) {
 			response, err := service.do(t, http.MethodGet, path, "")
 			if err != nil {

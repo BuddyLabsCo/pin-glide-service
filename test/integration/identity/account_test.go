@@ -5,10 +5,12 @@ package identity_test
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"testing"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
 // Sender credentials keep their existing scope, expiry and permanent
@@ -17,7 +19,7 @@ func TestOwnAccountRejectsInvalidSenderAuthority(t *testing.T) {
 	e := startLogin(t)
 	e.provider.Accept("wechat", identity.Identity{AppID: "wx-app", OpenID: "owner"})
 	issued := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"wechat"}`)
-	assertOwnAccount(t, e, issued.UserSession.Token, issued.AccountID, "", "")
+	before := e.casdoor.StatusLookups.Load()
 	for _, test := range []struct{ token, code string }{
 		{"", "credential_missing"}, {"invented", "credential_invalid"},
 		{issued.Uploader.Token, "credential_invalid"}, {issued.Refresh.Token, "credential_invalid"},
@@ -38,11 +40,53 @@ func TestOwnAccountRejectsInvalidSenderAuthority(t *testing.T) {
 	if status != http.StatusConflict || body["code"] != "device_registration_revoked" {
 		t.Fatalf("revoked Sender = %d %v", status, body)
 	}
+	if got := e.casdoor.StatusLookups.Load(); got != before {
+		t.Fatalf("invalid credentials caused %d Casdoor lookups", got-before)
+	}
+}
+
+func TestOwnAccountReadsFreshAllowlistedProfile(t *testing.T) {
+	e := startLogin(t)
+	e.provider.Accept("wechat", identity.Identity{AppID: "wx-app", OpenID: "owner"})
+	issued := e.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"wechat"}`)
+	subject := harness.FixtureSubject("wechat", "wx-app", "owner")
+	e.casdoor.Profile.Store(map[string]any{
+		"displayName": "First", "name": "synthetic-user", "avatar": "https://profile.example.test/avatar",
+		"email": "synthetic@example.test", "emailVerified": false, "password": "synthetic-private-field",
+	})
+	want := map[string]any{
+		"sub": subject, "name": "First", "preferred_username": "synthetic-user",
+		"picture": "https://profile.example.test/avatar", "email": "synthetic@example.test", "email_verified": false,
+	}
+	assertOwnAccount(t, e, issued.UserSession.Token, want)
+	e.casdoor.Profile.Store(map[string]any{"displayName": "Changed", "name": "", "avatar": "", "email": "", "emailVerified": false})
+	assertOwnAccount(t, e, issued.UserSession.Token, map[string]any{
+		"sub": subject, "name": "Changed", "preferred_username": nil, "picture": nil, "email": nil, "email_verified": nil,
+	})
+
+	for _, fault := range []string{"unavailable", "unauthorized", "wrong-organization", "wrong-subject", "ambiguous", "timeout"} {
+		e.casdoor.StatusFault.Store(fault)
+		status, body := ownAccount(t, e, issued.UserSession.Token)
+		if status != http.StatusServiceUnavailable || body["code"] != "service_unavailable" || body["sub"] != nil {
+			t.Fatalf("%s lookup = %d %v", fault, status, body)
+		}
+	}
+	e.casdoor.StatusFault.Store("")
+	assertOwnAccount(t, e, issued.UserSession.Token, map[string]any{
+		"sub": subject, "name": "Changed", "preferred_username": nil, "picture": nil, "email": nil, "email_verified": nil,
+	})
+
+	e.exec(t, `UPDATE pin_glide.identity_accounts SET issuer = 'https://different.example.test' WHERE id = $1`, issued.AccountID)
+	before := e.casdoor.StatusLookups.Load()
+	status, body := ownAccount(t, e, issued.UserSession.Token)
+	if status != http.StatusUnauthorized || body["code"] != "credential_invalid" || e.casdoor.StatusLookups.Load() != before {
+		t.Fatalf("profile read for a different issuer = %d %v", status, body)
+	}
 }
 
 func ownAccount(t *testing.T, e *loginEnvironment, token string) (int, map[string]any) {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, e.service.BaseURL+"/v1/self/account", nil)
+	request, err := http.NewRequest(http.MethodGet, e.service.BaseURL+"/v2/self/account", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,17 +112,10 @@ func ownAccount(t *testing.T, e *loginEnvironment, token string) (int, map[strin
 	return response.StatusCode, body
 }
 
-func assertOwnAccount(t *testing.T, e *loginEnvironment, token, accountID, nickname, avatar string) {
+func assertOwnAccount(t *testing.T, e *loginEnvironment, token string, want map[string]any) {
 	t.Helper()
 	status, body := ownAccount(t, e, token)
-	var wantName, wantAvatar any
-	if nickname != "" {
-		wantName = nickname
-	}
-	if avatar != "" {
-		wantAvatar = avatar
-	}
-	if status != http.StatusOK || len(body) != 3 || body["accountId"] != accountID || body["nickname"] != wantName || body["avatarUrl"] != wantAvatar {
-		t.Fatalf("Account = %d %v, want %s/%v/%v", status, body, accountID, wantName, wantAvatar)
+	if status != http.StatusOK || !maps.Equal(body, want) {
+		t.Fatalf("Account = %d %v, want %v", status, body, want)
 	}
 }

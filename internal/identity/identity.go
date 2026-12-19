@@ -55,12 +55,14 @@ type Identity struct {
 	UnionID  string
 }
 
-// AccountProfile is an Account's service identity and optional cached display
-// fields. It contains no provider identity or credentials.
+// AccountProfile contains the allowed live profile fields from Casdoor.
 type AccountProfile struct {
-	AccountID string
-	Nickname  *string
-	AvatarURL *string
+	Subject           string
+	Name              *string
+	PreferredUsername *string
+	Picture           *string
+	Email             *string
+	EmailVerified     *bool
 }
 
 // Provider verifies one fresh authorization code. It is the external boundary

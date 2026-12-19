@@ -97,10 +97,11 @@ func TestAccountDisablementRacesRenewalRedemptionAndUpgrade(t *testing.T) {
 		t.Fatalf("racing recovery left %d sessions", count)
 	}
 	for _, credential := range []string{owner.UserSession.Token, second.UserSession.Token} {
-		assertAccountRejected(t, e, credential)
+		assertSenderInventoryRejected(t, e, credential)
 	}
 	assertSenderBundleRevoked(t, e, renewed)
-	assertAccount(t, e, foreign.UserSession.Token, foreign.AccountID, nil, nil)
+	e.casdoor.StatusFault.Store("")
+	assertAccount(t, e, foreign.UserSession.Token, harness.FixtureSubject("wechat", "wx-app", "another-account"))
 }
 
 func TestConfirmedDisablementSurvivesLoginDisconnect(t *testing.T) {
@@ -137,7 +138,7 @@ func TestConfirmedDisablementSurvivesLoginDisconnect(t *testing.T) {
 	if _, _, err := connection.Read(readCtx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("confirmed disablement did not close the Receiver after disconnect: %v", err)
 	}
-	assertAccountRejected(t, e, owner.UserSession.Token)
+	assertSenderInventoryRejected(t, e, owner.UserSession.Token)
 }
 
 func TestOlderActiveLookupCannotReverseNewerDisablement(t *testing.T) {
@@ -190,9 +191,17 @@ func renewStatusRaceSender(t *testing.T, e *environment, credential string) (int
 	return e.post(t, "/v2/auth/refresh", string(body), "")
 }
 
+func assertSenderInventoryRejected(t *testing.T, e *environment, credential string) {
+	t.Helper()
+	status, payload := e.request(t, http.MethodGet, "/v2/self/senders", "", credential)
+	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
+		t.Fatalf("Sender inventory accepted revoked M: %d %s", status, payload)
+	}
+}
+
 func assertSenderBundleRevoked(t *testing.T, e *environment, issued bundle) {
 	t.Helper()
-	assertAccountRejected(t, e, issued.UserSession.Token)
+	assertSenderInventoryRejected(t, e, issued.UserSession.Token)
 	if status, payload := renewStatusRaceSender(t, e, issued.Refresh.Token); status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_revoked" {
 		t.Fatalf("refresh with revoked F returned %d", status)
 	}

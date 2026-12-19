@@ -17,6 +17,8 @@ var statusLockSeed = maphash.MakeSeed()
 type LoginVerifier interface {
 	VerifyLogin(ctx context.Context, idToken, nonceDigest string) (VerifiedLogin, error)
 	LookupActive(ctx context.Context, subject string) (bool, error)
+	// LookupProfile returns nil without an error for confirmed inactivity.
+	LookupProfile(ctx context.Context, issuer, subject string) (*AccountProfile, error)
 }
 
 type VerifiedLogin struct {
@@ -142,7 +144,7 @@ func (s *Service) requireActiveAccount(ctx context.Context, verifier LoginVerifi
 }
 
 func (s *Service) disableAccount(ctx context.Context, issuer, subject string, disable DisableAccount) error {
-	// A confirmed status applies even if the client stops waiting for login.
+	// A confirmed status applies even if the client stops waiting.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	tx, err := s.pool.BeginTx(ctx, nil)

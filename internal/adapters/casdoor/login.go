@@ -5,10 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
-	"net/http"
-	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -82,48 +78,4 @@ func (v *LoginVerifier) VerifyLogin(ctx context.Context, rawToken, nonceDigest s
 		AuthenticatedAt: authenticatedAt,
 		Issuer:          claims.Issuer, Subject: strings.ToLower(claims.Subject), ExpiresAt: claims.Expiry.Time(),
 	}, nil
-}
-
-func (v *LoginVerifier) LookupActive(ctx context.Context, subject string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	contents, err := os.ReadFile(v.secretPath)
-	secret := strings.TrimSpace(string(contents))
-	if err != nil || secret == "" {
-		return false, identity.ErrLoginIntegrationUnavailable
-	}
-	issuer, err := httpsURL(v.issuer)
-	if err != nil {
-		return false, identity.ErrLoginIntegrationUnavailable
-	}
-	endpoint := url.URL{Scheme: issuer.Scheme, Host: issuer.Host, Path: "/api/get-user",
-		RawQuery: url.Values{"owner": {v.organization}, "userId": {subject}}.Encode()}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
-	if err != nil {
-		return false, identity.ErrLoginIntegrationUnavailable
-	}
-	request.SetBasicAuth(v.clientID, secret)
-	var result struct {
-		Status string          `json:"status"`
-		Data   json.RawMessage `json:"data"`
-	}
-	if !v.readResponse(request, &result) || result.Status != "ok" || result.Data == nil {
-		return false, identity.ErrLoginIntegrationUnavailable
-	}
-	var user *struct {
-		ID        string `json:"id"`
-		Owner     string `json:"owner"`
-		Forbidden *bool  `json:"isForbidden"`
-		Deleted   *bool  `json:"isDeleted"`
-	}
-	if json.Unmarshal(result.Data, &user) != nil {
-		return false, identity.ErrLoginIntegrationUnavailable
-	}
-	if user == nil {
-		return false, nil
-	}
-	if user.Owner != v.organization || !strings.EqualFold(user.ID, subject) || user.Forbidden == nil || user.Deleted == nil {
-		return false, identity.ErrLoginIntegrationUnavailable
-	}
-	return !*user.Forbidden && !*user.Deleted, nil
 }
