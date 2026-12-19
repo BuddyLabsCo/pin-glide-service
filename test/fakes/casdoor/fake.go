@@ -39,6 +39,8 @@ type Fake struct {
 	Server                *httptest.Server
 	signer                jose.Signer
 	StatusFault           atomic.Value
+	StatusLookups         atomic.Int32
+	Profile               atomic.Value
 	StatusReplyAfter      atomic.Int64
 	statusPause           atomic.Pointer[statusLookupPause]
 	Fault                 atomic.Value
@@ -136,45 +138,7 @@ func New(t *testing.T) *Fake {
 		}
 		sendJSON(w, keys)
 	})
-	mux.HandleFunc("GET /api/get-user", func(w http.ResponseWriter, r *http.Request) {
-		id, secret, ok := r.BasicAuth()
-		subject := r.URL.Query().Get("userId")
-		if !ok || id != ClientID || secret != ClientSecret || subject == "" || r.URL.Query().Get("owner") != "buddylabs" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		time.Sleep(time.Until(time.Unix(0, fake.StatusReplyAfter.Load())))
-		fault := fake.StatusFault.Load()
-		if pause := fake.statusPause.Swap(nil); pause != nil {
-			close(pause.observed)
-			select {
-			case <-pause.release:
-			case <-r.Context().Done():
-				return
-			}
-		}
-		switch fault {
-		case "unavailable":
-			sendJSON(w, map[string]any{"status": "error", "msg": ClientSecret})
-		case "unauthorized":
-			w.WriteHeader(http.StatusUnauthorized)
-		case "ambiguous":
-			sendJSON(w, map[string]any{"status": "ok", "data": map[string]any{"id": subject, "owner": "buddylabs", "isForbidden": true}})
-		case "timeout":
-			<-r.Context().Done()
-		case "absent":
-			sendJSON(w, map[string]any{"status": "ok", "data": nil})
-		default:
-			owner := "buddylabs"
-			if fault == "wrong-organization" {
-				owner = "other"
-			}
-			sendJSON(w, map[string]any{"status": "ok", "data": map[string]any{
-				"id": subject, "owner": owner, "isForbidden": fault == "disabled",
-				"isDeleted": fault == "deleted", "name": "reused-name",
-			}})
-		}
-	})
+	mux.HandleFunc("GET /api/get-user", fake.getUser)
 	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		if query.Get("client_id") != ClientID || query.Get("redirect_uri") != Callback ||
@@ -215,6 +179,56 @@ func New(t *testing.T) *Fake {
 	fake.Server = httptest.NewTLSServer(mux)
 	t.Cleanup(fake.Server.Close)
 	return fake
+}
+
+func (f *Fake) getUser(w http.ResponseWriter, r *http.Request) {
+	f.StatusLookups.Add(1)
+	id, secret, ok := r.BasicAuth()
+	subject := r.URL.Query().Get("userId")
+	if !ok || id != ClientID || secret != ClientSecret || subject == "" || r.URL.Query().Get("owner") != "buddylabs" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	time.Sleep(time.Until(time.Unix(0, f.StatusReplyAfter.Load())))
+	fault := f.StatusFault.Load()
+	if pause := f.statusPause.Swap(nil); pause != nil {
+		close(pause.observed)
+		select {
+		case <-pause.release:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	switch fault {
+	case "unavailable":
+		sendJSON(w, map[string]any{"status": "error", "msg": ClientSecret})
+	case "unauthorized":
+		w.WriteHeader(http.StatusUnauthorized)
+	case "ambiguous":
+		sendJSON(w, map[string]any{"status": "ok", "data": map[string]any{"id": subject, "owner": "buddylabs", "isForbidden": true}})
+	case "timeout":
+		<-r.Context().Done()
+	case "absent":
+		sendJSON(w, map[string]any{"status": "ok", "data": nil})
+	default:
+		owner := "buddylabs"
+		if fault == "wrong-organization" {
+			owner = "other"
+		}
+		if fault == "wrong-subject" {
+			subject = "5081aac8-8c0b-48f6-9e31-f510f66baae2"
+		}
+		user := map[string]any{
+			"id": subject, "owner": owner, "isForbidden": fault == "disabled",
+			"isDeleted": fault == "deleted", "name": "reused-name",
+		}
+		if profile, ok := f.Profile.Load().(map[string]any); ok {
+			for field, value := range profile {
+				user[field] = value
+			}
+		}
+		sendJSON(w, map[string]any{"status": "ok", "data": user})
+	}
 }
 
 func sendJSON(w http.ResponseWriter, value any) {

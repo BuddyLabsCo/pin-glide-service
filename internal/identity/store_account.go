@@ -13,40 +13,53 @@ import (
 	"github.com/go-jet/jet/v2/qrm"
 )
 
-func accountForSender(ctx context.Context, db qrm.Queryable, senderID string) (AccountProfile, error) {
-	a, s := table.IdentityAccounts, table.IdentitySenderRegistrations
-	return scanAccountProfile(ctx, db, a.SELECT(a.ID, a.Nickname, a.AvatarURL).
-		FROM(a.INNER_JOIN(s, s.AccountID.EQ(a.ID))).
-		WHERE(s.ID.EQ(postgres.String(senderID))))
+type accountSubject struct {
+	id, issuer, subject string
 }
 
-func accountForReceiverCredential(ctx context.Context, db qrm.Queryable, tokenDigest string) (AccountProfile, error) {
+func accountForSender(ctx context.Context, db qrm.Queryable, senderID string) (accountSubject, error) {
+	a, s := table.IdentityAccounts, table.IdentitySenderRegistrations
+	return scanActiveAccount(ctx, db, a.SELECT(a.ID, a.Issuer, a.Subject).
+		FROM(a.INNER_JOIN(s, s.AccountID.EQ(a.ID))).
+		WHERE(s.ID.EQ(postgres.String(senderID)).AND(activeAccountSubject())))
+}
+
+func accountForReceiverCredential(ctx context.Context, db qrm.Queryable, tokenDigest string) (accountSubject, error) {
 	a, r, c := table.IdentityAccounts, table.IdentityReceiverRegistrations, table.IdentityReceiverCredentials
 	newer := c.AS("newer")
-	return scanAccountProfile(ctx, db, a.SELECT(a.ID, a.Nickname, a.AvatarURL).
+	return scanActiveAccount(ctx, db, a.SELECT(a.ID, a.Issuer, a.Subject).
 		FROM(a.INNER_JOIN(r, r.AccountID.EQ(a.ID)).INNER_JOIN(c, c.ReceiverID.EQ(r.ID))).
 		WHERE(c.TokenDigest.EQ(postgres.String(tokenDigest)).
 			AND(c.RevokedAt.IS_NULL()).
 			AND(r.State.EQ(enum.IdentityReceiverRegistrationState.Active)).
+			AND(activeAccountSubject()).
 			AND(postgres.NOT(postgres.EXISTS(postgres.SELECT(newer.ID).FROM(newer).
 				WHERE(newer.ReceiverID.EQ(c.ReceiverID).AND(newer.Generation.GT(c.Generation))))))))
 }
 
-func scanAccountProfile(ctx context.Context, db qrm.Queryable, statement postgres.SelectStatement) (AccountProfile, error) {
+func activeAccountSubject() postgres.BoolExpression {
+	a := table.IdentityAccounts
+	return a.DisabledAt.IS_NULL().AND(a.Issuer.IS_NOT_NULL()).AND(a.Subject.IS_NOT_NULL())
+}
+
+func scanActiveAccount(ctx context.Context, db qrm.Queryable, statement postgres.SelectStatement) (accountSubject, error) {
 	var row model.IdentityAccounts
 	err := statement.QueryContext(ctx, db, &row)
 	if errors.Is(err, qrm.ErrNoRows) {
-		return AccountProfile{}, ErrCredentialInvalid
+		return accountSubject{}, ErrCredentialInvalid
 	}
-	return AccountProfile{AccountID: row.ID, Nickname: row.Nickname, AvatarURL: row.AvatarURL}, err
+	if err != nil {
+		return accountSubject{}, err
+	}
+	return accountSubject{id: row.ID, issuer: *row.Issuer, subject: row.Subject.String()}, nil
 }
 
-func markAccountDisabled(ctx context.Context, tx *sql.Tx, proof VerifiedLogin, now time.Time) (string, error) {
+func markAccountDisabled(ctx context.Context, tx *sql.Tx, issuer, subject string, now time.Time) (string, error) {
 	var accountID string
 	err := tx.QueryRowContext(ctx, `
 UPDATE pin_glide.identity_accounts SET disabled_at = COALESCE(disabled_at, $3)
 WHERE issuer = $1 AND subject = $2
-RETURNING id`, proof.Issuer, proof.Subject, now).Scan(&accountID)
+RETURNING id`, issuer, subject, now).Scan(&accountID)
 	return accountID, err
 }
 

@@ -19,7 +19,6 @@ const TagIdentity = "identity"
 // returns the domain's typed outcome; the shared HTTP error model maps it to
 // the stable business code the published contract defines.
 func Register(api huma.API, service *domain.Service, devices DeviceRevocation) {
-	registerOwnAccount(api, service)
 	registerRefresh(api, service)
 	registerLogout(api, service, devices)
 	registerListSenders(api, service)

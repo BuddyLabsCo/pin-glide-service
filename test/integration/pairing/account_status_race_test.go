@@ -100,7 +100,8 @@ func TestAccountDisablementRacesRenewalRedemptionAndUpgrade(t *testing.T) {
 		assertAccountRejected(t, e, credential)
 	}
 	assertSenderBundleRevoked(t, e, renewed)
-	assertAccount(t, e, foreign.UserSession.Token, foreign.AccountID, nil, nil)
+	e.casdoor.StatusFault.Store("")
+	assertAccount(t, e, foreign.UserSession.Token, harness.FixtureSubject("wechat", "wx-app", "another-account"))
 }
 
 func TestConfirmedDisablementSurvivesLoginDisconnect(t *testing.T) {
