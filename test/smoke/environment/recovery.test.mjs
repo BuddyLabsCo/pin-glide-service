@@ -113,8 +113,9 @@ test('recovery records snapshot and restore failures in their own scenarios', as
   const model = { id: 'default', workspaceId: 'workspace', model: 'qwen3.7-flash', enabled: true };
   const facts = {
     database: 'pin_glide',
+    hasAuthContexts: true,
     model,
-    retention: [...retention].map(([identity, value]) => {
+    retention: [...retention, ['pin_glide/identity_auth_contexts', { days: 7, column: 'expires_at' }]].map(([identity, value]) => {
       const [schema, table] = identity.split('/');
       return { schema, table, days: value.days, column: value.column };
     }),
@@ -146,6 +147,7 @@ test('recovery records snapshot and restore failures in their own scenarios', as
       schemaAudits: async () => facts,
     },
     release: { tag: 'v1.2.3', upgradeOrigin: '1.2.2' },
+    database: { expectsAuthContexts: true },
     snapshot: null,
     model,
     postgresImage: 'ghcr.io/example/postgres:18',
@@ -174,6 +176,7 @@ test('recovery records snapshot and restore failures in their own scenarios', as
   assert.equal(backup?.details?.heldScheduledWork?.unknownWriterBlocked, true);
   assert.equal(backup?.details?.retentionDrainProbe?.observedRunning, true);
   assert.equal(backup?.details?.retentionDrainProbe?.cleanedUp, true);
+  assert.equal(restoreOptions.expectsAuthContexts, true);
   assert.equal(restoreOptions.postgresImage, 'ghcr.io/example/postgres:18');
   assert.equal(restoreOptions.retentionDrainProbe.name, 'held-state-run-retention-drain-abc123');
   assert.equal(drainProbe.inspections, 2);

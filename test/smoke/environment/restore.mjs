@@ -17,6 +17,7 @@ export function validateRestoredFacts(facts, {
   origins = null,
   upgradeOrigin = null,
   model,
+  expectsAuthContexts = false,
   retentionDrainProbe = null,
 }) {
   if (facts?.database !== expectedDatabase) throw new Error('Restored database has the wrong name');
@@ -48,7 +49,7 @@ export function validateRestoredFacts(facts, {
       schedule: probe.schedule,
     };
   }
-  const configuration = validateConfiguration({ ...facts, cron }, model, { cronActive: false });
+  const configuration = validateConfiguration({ ...facts, cron }, model, { cronActive: false, expectsAuthContexts });
   if (facts.pgCronVersion !== '1.6') throw new Error('Restored database did not restore pg_cron 1.6');
   if (Number(facts.runningCronJobs) !== 0 || Number(facts.otherConnections) !== 0) {
     throw new Error('Restored database has an unexpected writer');
@@ -158,6 +159,7 @@ export async function restoreSnapshotToDisposableDatabase(remote, snapshotPath, 
   origins,
   upgradeOrigin,
   model,
+  expectsAuthContexts,
   postgresImage,
   retentionDrainProbe = null,
   restoreFacts = restoreFactsInDisposablePostgres,
@@ -178,6 +180,7 @@ export async function restoreSnapshotToDisposableDatabase(remote, snapshotPath, 
     origins,
     upgradeOrigin,
     model,
+    expectsAuthContexts,
     retentionDrainProbe,
   });
 }

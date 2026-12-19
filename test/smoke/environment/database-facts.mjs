@@ -26,6 +26,7 @@ SELECT json_build_object(
     FROM pin_glide.model_configurations
     WHERE id = 'default'
   ),
+  'hasAuthContexts', to_regclass('pin_glide.identity_auth_contexts') IS NOT NULL,
   'retention', (
     SELECT coalesce(json_agg(json_build_object(
       'schema', schema_name,

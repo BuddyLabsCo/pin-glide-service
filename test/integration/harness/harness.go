@@ -229,7 +229,7 @@ func StartService(t *testing.T, databaseURL string, provider identity.Provider, 
 // logger, so a test can assert what reaches service diagnostics.
 func StartServiceLogging(t *testing.T, databaseURL string, provider identity.Provider, mint model.Provider, logger *slog.Logger) *Service {
 	t.Helper()
-	return startServiceLogging(t, databaseURL, []identity.Provider{provider}, mint, logger)
+	return StartProvidersLogging(t, databaseURL, []identity.Provider{provider}, mint, logger)
 }
 
 // StartProviders composes the service with multiple identity-provider fakes.
@@ -242,10 +242,15 @@ func StartProviders(t *testing.T, databaseURL string, providers []identity.Provi
 // caller-supplied logger.
 func StartProvidersLogging(t *testing.T, databaseURL string, providers []identity.Provider, mint model.Provider, logger *slog.Logger) *Service {
 	t.Helper()
-	return startServiceLogging(t, databaseURL, providers, mint, logger)
+	return StartServiceWithDependencies(t, databaseURL, api.Dependencies{
+		IdentityProviders: providers,
+		Bailian:           mint,
+		Logger:            logger,
+	})
 }
 
-func startServiceLogging(t *testing.T, databaseURL string, providers []identity.Provider, mint model.Provider, logger *slog.Logger) *Service {
+// StartServiceWithDependencies runs the real API with the supplied external integrations.
+func StartServiceWithDependencies(t *testing.T, databaseURL string, dependencies api.Dependencies) *Service {
 	t.Helper()
 	requireDisposableDatabase(t, databaseURL)
 
@@ -263,25 +268,17 @@ func startServiceLogging(t *testing.T, databaseURL string, providers []identity.
 	}
 
 	served := make(chan error, 1)
-	presence := wss.NewPresence(time.Now().UTC())
-	// Every composed service records the safe outcome of its own requests, so
-	// a test reads what operators would.
-	diagnostics := observability.NewDiagnostics(pool, logger)
-	go func() {
-		served <- api.Serve(ctx, listener, api.Dependencies{
-			Database:          pool,
-			Logger:            logger,
-			IdentityProviders: providers,
-			Bailian:           mint,
-			Presence:          presence,
-			Diagnostics:       diagnostics,
-		})
-	}()
+	dependencies.Database = pool
+	dependencies.Presence = wss.NewPresence(time.Now().UTC())
+	// Every composed service records the safe outcome of its own requests.
+	diagnostics := observability.NewDiagnostics(pool, dependencies.Logger)
+	dependencies.Diagnostics = diagnostics
+	go func() { served <- api.Serve(ctx, listener, dependencies) }()
 
 	service := &Service{
 		BaseURL:     "http://" + listener.Addr().String(),
 		Client:      &http.Client{Timeout: 10 * time.Second},
-		Presence:    presence,
+		Presence:    dependencies.Presence,
 		cancel:      cancel,
 		served:      served,
 		pool:        pool,

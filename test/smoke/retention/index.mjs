@@ -94,7 +94,7 @@ const zeroAging = {
   'aging.cronRunning': 1,
 };
 
-export async function runRetentionScenarios(session, { root } = {}) {
+export async function runRetentionScenarios(session, { root, database }) {
   const plan = session.plan;
   const pairing = await pairReceiver(session, 'pair2');
   const socket = await openReceiver(session, pairing.receiverToken);
@@ -117,7 +117,7 @@ export async function runRetentionScenarios(session, { root } = {}) {
       fixture.jobID = Number(job.jobID);
       fixture.referenceTime = await databaseNow(session);
       const before = await retentionState(session, plan, fixture);
-      assertDurableBaseline(before);
+      assertDurableBaseline(before, database);
 
       await session.remote.sql(renderRetentionAgingSQL(plan, fixture));
       scenarios.push(await runScenario(

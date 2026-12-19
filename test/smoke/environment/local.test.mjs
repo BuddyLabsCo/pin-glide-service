@@ -252,6 +252,13 @@ test('release installer actions use noninteractive sudo', async () => {
 });
 
 test('local execution removes inherited Compose and service configuration', async () => {
+  const casdoor = {
+    CASDOOR_ISSUER: 'https://inherited.example.test',
+    CASDOOR_ORGANIZATION: 'inherited-org',
+    CASDOOR_CLIENT_ID: 'inherited-client',
+    CASDOOR_CLIENT_SECRET_FILE: '/protected/inherited-client',
+    CASDOOR_WEBHOOK_SECRET_FILE: '/protected/inherited-webhook',
+  };
   const calls = [];
   const remote = new LocalEnvironment({
     target: TARGET,
@@ -268,18 +275,22 @@ test('local execution removes inherited Compose and service configuration', asyn
       BAILIAN_API_KEY: 'leaked',
       WECHAT_APP_SECRET: 'leaked',
       QQ_APP_KEY: 'leaked',
+      ...casdoor,
     },
     run: async (command, args, options) => {
       calls.push({ command, args, options });
       return { stdout: '', stderr: '' };
     },
   });
-  await remote.exec('true', { env: { PIN_GLIDE_SNAPSHOT_PATH: '/tmp/override' } });
-  assert.equal(calls[0].command, 'bash');
-  assert.deepEqual(calls[0].options.env, {
-    PATH: '/usr/bin',
-    HOME: '/home/operator',
-  });
+  await remote.exec('true', { env: { PIN_GLIDE_SNAPSHOT_PATH: '/tmp/override', ...casdoor } });
+  await remote.exec('true');
+  for (const call of calls) {
+    assert.equal(call.command, 'bash');
+    assert.deepEqual(call.options.env, {
+      PATH: '/usr/bin',
+      HOME: '/home/operator',
+    });
+  }
 });
 
 test('deployment environment verification rejects a non-local port or snapshot path', async () => {

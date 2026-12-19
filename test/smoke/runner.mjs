@@ -276,7 +276,7 @@ async function check({ target, evidence, onPreflight = () => {} }) {
   }
 }
 
-async function runSeededJourneys({ session, plan }) {
+async function runSeededJourneys({ session, plan, database }) {
   const groups = session.diagnosticGroups;
   let start = session.requestIds.length;
   const pairing = await runPairingScenarios(session);
@@ -291,7 +291,7 @@ async function runSeededJourneys({ session, plan }) {
   start = session.requestIds.length;
   const receiver = await runReceiverScenarios(session, { root });
   groups.receiver = session.requestIds.slice(start);
-  const retention = await runRetentionScenarios(session, { root });
+  const retention = await runRetentionScenarios(session, { root, database });
   const excludedProvider = await runExcludedProviderEvidence({ session, root });
   return {
     credentials,
@@ -333,7 +333,7 @@ async function integration({
     const modelStart = session.requestIds.length;
     const model = await runModel({ session, model: checkResult.model });
     session.diagnosticGroups.model = session.requestIds.slice(modelStart);
-    const lifecycle = await runLifecycle({ session, plan });
+    const lifecycle = await runLifecycle({ session, plan, database: checkResult.database });
     evidence.record({
       scenario: 'seeded Sender, Pairing, Delivery, Receiver, retention and real Bailian smoke journey',
       status: 'passed',

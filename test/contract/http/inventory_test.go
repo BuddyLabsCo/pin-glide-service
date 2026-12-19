@@ -1,5 +1,4 @@
-// This file checks the published HTTP description against the operation
-// inventory a released v1 client generates from.
+// This file checks the operation inventory of the published HTTP description.
 package http_test
 
 import (
@@ -8,11 +7,7 @@ import (
 	"testing"
 )
 
-// v1Inventory is every operation of the adopted v1 contract, as its method and
-// published path. Clients generate from one released description and call it
-// against a later service, so the description has to carry each of these and
-// nothing the specification never adopted.
-var v1Inventory = []string{
+var httpInventory = []string{
 	"GET /health",
 	"GET /v1/messages/{messageId}",
 	"GET /v1/self/account",
@@ -32,12 +27,10 @@ var v1Inventory = []string{
 	"POST /v1/pairing-sessions/{id}/authorize",
 	"POST /v1/pairing-sessions/{id}/complete",
 	"POST /v1/pairing-sessions/{id}/receiver-token",
+	"POST /v2/auth/login/init",
 }
 
-// The published description must carry exactly the adopted v1 inventory: an
-// operation a released client calls cannot disappear from the contract, and a
-// path the specification does not define cannot appear in it.
-func TestPublishedHTTPDescriptionCarriesTheAdoptedV1Inventory(t *testing.T) {
+func TestPublishedHTTPDescriptionCarriesTheAdoptedInventory(t *testing.T) {
 	description := published(t)
 	paths, _ := description["paths"].(map[string]any)
 	if len(paths) == 0 {
@@ -55,10 +48,10 @@ func TestPublishedHTTPDescriptionCarriesTheAdoptedV1Inventory(t *testing.T) {
 		}
 	}
 
-	want := slices.Clone(v1Inventory)
+	want := slices.Clone(httpInventory)
 	slices.Sort(served)
 	slices.Sort(want)
 	if !slices.Equal(served, want) {
-		t.Errorf("the published description carries %v, want the adopted v1 inventory %v", served, want)
+		t.Errorf("the published description carries %v, want the adopted inventory %v", served, want)
 	}
 }

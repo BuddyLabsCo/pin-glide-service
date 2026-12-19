@@ -43,9 +43,25 @@ services:
       PIN_GLIDE_WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
       PIN_GLIDE_QQ_APP_ID: ${QQ_APP_ID:-}
       PIN_GLIDE_QQ_APP_KEY: ${QQ_APP_KEY:-}
+      PIN_GLIDE_CASDOOR_ISSUER: ${CASDOOR_ISSUER:-}
+      PIN_GLIDE_CASDOOR_ORGANIZATION: ${CASDOOR_ORGANIZATION:-}
+      PIN_GLIDE_CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:-}
       # The Bailian Beijing Workspace parent key the api mints temporary Sender
       # keys with. Protected server configuration.
       PIN_GLIDE_BAILIAN_API_KEY: ${BAILIAN_API_KEY:?Set BAILIAN_API_KEY in .env}
+    volumes:
+      - type: bind
+        source: ${CASDOOR_CLIENT_SECRET_FILE:-/dev/null}
+        target: /run/secrets/casdoor_client_secret
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CASDOOR_WEBHOOK_SECRET_FILE:-/dev/null}
+        target: /run/secrets/casdoor_webhook_secret
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "${PIN_GLIDE_API_BIND:-0.0.0.0}:33489:8080"
     depends_on:

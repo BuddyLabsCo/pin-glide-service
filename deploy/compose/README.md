@@ -39,6 +39,21 @@ cd /srv/pin-glide-service
 
 `RELEASE=0.1.0` maps to image tags `:0.1.0`. Both application images must exist before deployment.
 
+## Connect Sender sign-in to Casdoor
+
+Use a separately deployed Casdoor OSS v4.34.0 instance with a stable HTTPS issuer. In the `buddylabs` Organization, configure the shared `pin-glide` Application and register the Sender's callback URI. Keep Casdoor provisioning, signing keys, backups and upgrades in the Casdoor deployment.
+
+- Set `CASDOOR_ISSUER` to the exact issuer in the Application's discovery document.
+- Set `CASDOOR_ORGANIZATION` to the Organization name and `CASDOOR_CLIENT_ID` to the Application's client ID.
+- Set `CASDOOR_CLIENT_SECRET_FILE` and `CASDOOR_WEBHOOK_SECRET_FILE` to absolute paths to two separate host files. Keep the contents outside `.env`. Restrict read access to operators and the API container user (UID/GID 65532). Compose mounts both files read-only under `/run/secrets` in the API container.
+- To rotate either secret, update it in Casdoor and replace only the corresponding host file. Recreate the API container to pick up a replaced file with `docker compose up -d --no-deps --force-recreate api`. Installer backups and restores cover `.env` (including file paths) and the Pin Glide database. The secret files have their own lifecycle.
+
+With the public settings configured, send a bodyless `POST /v2/auth/login/init` to the trusted Service. Service checks the Application discovery document and its advertised Application JWKS over HTTPS, then returns a distinct five-minute challenge on each successful call. Sender checks the discovery issuer, starts the browser flow with the nonce and S256 PKCE, validates its callback and state, and exchanges the code without a client secret. [Casdoor OIDC client documentation](https://casdoor.ai/docs/how-to-connect/oidc-client/)
+
+For a live development browser test, point a separate Compose installation at an isolated Casdoor instance. The local snapshot workflow (`make dev`) clears inherited provider settings.
+
+Monitor Casdoor reachability and signing keys through the login-init response and the API's `casdoor login integration failed` diagnostic. Login initialization returns a sanitized 503 when integration checks fail. The API's health and Compose readiness depend on the Pin Glide database. An installation can leave the Casdoor settings empty until it enables Sender browser sign-in.
+
 ## Initial deployment
 
 ```sh
@@ -142,7 +157,7 @@ Migrations may commit partially. A failed migration does not mean the database i
 
 The API stop step holds all pg_cron jobs and waits up to 60 seconds for running SQL to finish. A job that does not stop blocks the release.
 
-The packaged `pin-glide-retention-cleanup` job runs daily at 19:00 UTC. Retention covers Delivery records, credentials, refresh operations, Pairing Sessions, diagnostics, schema audits, and cron history. Configuration, authority, and release ledgers are not deleted by scheduled cleanup.
+The packaged `pin-glide-retention-cleanup` job runs daily at 19:00 UTC. Retention covers Delivery records, credentials, refresh operations, login contexts, Pairing Sessions, diagnostics, schema audits, and cron history. Configuration, authority, and release ledgers are not deleted by scheduled cleanup.
 
 Automatic development snapshots:
 

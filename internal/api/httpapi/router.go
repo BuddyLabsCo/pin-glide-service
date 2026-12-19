@@ -29,11 +29,12 @@ const (
 
 // Dependencies are the external dependencies of the HTTP API.
 type Dependencies struct {
-	Database *sql.DB
-	Identity *identity.Service
-	Model    *model.Service
-	Pairing  *pairing.Service
-	Delivery *delivery.Service
+	Database       *sql.DB
+	Identity       *identity.Service
+	LoginDiscovery identity.LoginDiscovery
+	Model          *model.Service
+	Pairing        *pairing.Service
+	Delivery       *delivery.Service
 	// Presence reports each Receiver's published liveness, which a Sender's
 	// own Receiver list states; it is the transport's own process-local state.
 	Presence pairingapi.ReceiverPresence
@@ -101,6 +102,7 @@ func newAPI(mux *http.ServeMux, dependencies Dependencies) huma.API {
 	registerSecuritySchemes(api)
 	registerHealth(api, dependencies.Database, dependencies.Logger)
 	identityapi.Register(api, dependencies.Identity, dependencies.Pairing)
+	identityapi.RegisterLoginInit(api, dependencies.Identity, dependencies.LoginDiscovery, dependencies.Logger)
 	modelapi.Register(api, dependencies.Model)
 	deliveryapi.Register(api, dependencies.Delivery)
 	pairingapi.Register(api, pairingapi.Handlers{

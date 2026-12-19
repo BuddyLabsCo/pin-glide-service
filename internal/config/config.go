@@ -22,14 +22,17 @@ const defaultDatabaseURL = "postgres://pin_glide:pin_glide@127.0.0.1:5432/pin_gl
 
 // Config is the process configuration for one api run.
 type Config struct {
-	Environment     Environment
-	APIAddress      string
-	DatabaseURL     string
-	WeChatAppID     string
-	WeChatAppSecret string
-	QQAppID         string
-	QQAppKey        string
-	BailianAPIKey   string
+	Environment         Environment
+	APIAddress          string
+	DatabaseURL         string
+	WeChatAppID         string
+	WeChatAppSecret     string
+	QQAppID             string
+	QQAppKey            string
+	CasdoorIssuer       string
+	CasdoorOrganization string
+	CasdoorClientID     string
+	BailianAPIKey       string
 }
 
 // Load reads process configuration from getenv. Development carries defaults so
@@ -66,13 +69,16 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	return Config{
-		Environment:     environment,
-		APIAddress:      apiAddress,
-		DatabaseURL:     databaseURL,
-		WeChatAppID:     strings.TrimSpace(getenv("PIN_GLIDE_WECHAT_APP_ID")),
-		WeChatAppSecret: strings.TrimSpace(getenv("PIN_GLIDE_WECHAT_APP_SECRET")),
-		QQAppID:         strings.TrimSpace(getenv("PIN_GLIDE_QQ_APP_ID")),
-		QQAppKey:        strings.TrimSpace(getenv("PIN_GLIDE_QQ_APP_KEY")),
-		BailianAPIKey:   strings.TrimSpace(getenv("PIN_GLIDE_BAILIAN_API_KEY")),
+		Environment:         environment,
+		APIAddress:          apiAddress,
+		DatabaseURL:         databaseURL,
+		WeChatAppID:         strings.TrimSpace(getenv("PIN_GLIDE_WECHAT_APP_ID")),
+		WeChatAppSecret:     strings.TrimSpace(getenv("PIN_GLIDE_WECHAT_APP_SECRET")),
+		QQAppID:             strings.TrimSpace(getenv("PIN_GLIDE_QQ_APP_ID")),
+		QQAppKey:            strings.TrimSpace(getenv("PIN_GLIDE_QQ_APP_KEY")),
+		CasdoorIssuer:       strings.TrimSpace(getenv("PIN_GLIDE_CASDOOR_ISSUER")),
+		CasdoorOrganization: strings.TrimSpace(getenv("PIN_GLIDE_CASDOOR_ORGANIZATION")),
+		CasdoorClientID:     strings.TrimSpace(getenv("PIN_GLIDE_CASDOOR_CLIENT_ID")),
+		BailianAPIKey:       strings.TrimSpace(getenv("PIN_GLIDE_BAILIAN_API_KEY")),
 	}, nil
 }

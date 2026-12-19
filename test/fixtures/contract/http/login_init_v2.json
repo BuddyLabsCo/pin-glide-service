@@ -1,0 +1,11 @@
+{
+  "method": "post",
+  "path": "/v2/auth/login/init",
+  "operationId": "PostAuthLoginInit",
+  "success": {
+    "status": "200",
+    "schema": "LoginChallenge",
+    "fields": ["clientId", "contextId", "discoveryUrl", "expiresAt", "issuer", "nonce"]
+  },
+  "errors": ["500", "503"]
+}
