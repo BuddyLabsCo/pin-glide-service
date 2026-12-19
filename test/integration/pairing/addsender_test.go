@@ -22,7 +22,7 @@ import (
 func (e *environment) addSender(t *testing.T, receiverID, credential string) (sessionView, string) {
 	t.Helper()
 
-	status, payload := e.post(t, "/v1/pairing-sessions",
+	status, payload := e.post(t, "/v2/pairing-sessions",
 		`{"mode":"add_sender","receiverId":"`+receiverID+`"}`, credential)
 	if status != http.StatusCreated {
 		t.Fatalf("create add_sender session status = %d, want 201: %s", status, payload)
@@ -120,7 +120,7 @@ func TestAddSenderCreationAuthenticatesTheReceiversCurrentCredential(t *testing.
 		{name: "no credential", code: "credential_missing"},
 		{name: "unknown credential", credential: "credential-that-was-never-issued", code: "credential_invalid"},
 	} {
-		status, payload := environment.post(t, "/v1/pairing-sessions", body, refused.credential)
+		status, payload := environment.post(t, "/v2/pairing-sessions", body, refused.credential)
 		if status != http.StatusUnauthorized {
 			t.Errorf("%s status = %d, want 401: %s", refused.name, status, payload)
 			continue
@@ -136,7 +136,7 @@ func TestAddSenderCreationAuthenticatesTheReceiversCurrentCredential(t *testing.
 	if status, _, payload := environment.authorize(t, other.SessionID, "", sender.UserSession.Token); status != http.StatusOK {
 		t.Fatalf("claim of the other Receiver = %d: %s", status, payload)
 	}
-	status, payload := environment.post(t, "/v1/pairing-sessions",
+	status, payload := environment.post(t, "/v2/pairing-sessions",
 		`{"mode":"add_sender","receiverId":"`+other.ReceiverID+`"}`, issued.ReceiverToken)
 	if status != http.StatusNotFound {
 		t.Fatalf("add_sender for a Receiver the credential does not authenticate = %d, want 404: %s", status, payload)
@@ -280,7 +280,7 @@ func TestAddSenderAttachesOneMoreSenderWithoutDisturbingSharedAccess(t *testing.
 	}
 
 	// An add_sender session never issues or replaces a Receiver credential.
-	status, payload = environment.post(t, "/v1/pairing-sessions/"+created.SessionID+"/receiver-token",
+	status, payload = environment.post(t, "/v2/pairing-sessions/"+created.SessionID+"/receiver-token",
 		`{"operationId":"op-add-sender","attempt":0}`, token)
 	if status != http.StatusConflict {
 		t.Fatalf("redemption through an add_sender session = %d, want 409: %s", status, payload)
@@ -329,7 +329,7 @@ func TestRePairingReplacesTheAssociationOnlyAfterBothConfirmations(t *testing.T)
 		t.Errorf("reservation state after one report = %q, want pending", state)
 	}
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+created.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
+		"/v2/pairing-sessions/"+created.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("cancel status = %d, want 204: %s", status, payload)
 	}
 	if existing := environment.associationOf(t, held.PairingID); existing.state != "active" {

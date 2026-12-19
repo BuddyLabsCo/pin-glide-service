@@ -62,28 +62,11 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		return Session{}, storageError(err)
 	}
 
-	if session.AuthorizedSenderID != "" {
-		if session.AuthorizedSenderID != request.SenderID {
-			return Session{}, ErrSessionClaimed
-		}
-		// Repeating a claim never extends the lifetime, so a lapsed session
-		// reports its own outcome instead of a fresh snapshot.
-		if session.Expired(now) {
-			return Session{}, ErrSessionExpired
-		}
-		if session.State == StateAwaitingConfirmation || session.State == StateCredentialReady {
-			return session, nil
-		}
-		if err := session.TerminalError(now); err != nil {
-			return Session{}, err
-		}
-		return Session{}, ErrSessionClosed
-	}
-	if err := session.TerminalError(now); err != nil {
+	if err := checkClaim(session, request.SenderID, now); err != nil {
 		return Session{}, err
 	}
-	if session.State != StateAwaitingAuthorization {
-		return Session{}, ErrSessionClosed
+	if session.AuthorizedSenderID != "" {
+		return session, nil
 	}
 
 	// The fresh owner proof of a recovery session is an external call, so it is
@@ -97,7 +80,7 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		}
 	}
 
-	err = s.inTransaction(ctx, func(tx *sql.Tx) error {
+	err = s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// Account status changes and Sender cleanup cancel grants under
 		// this Account lock. Recheck authority after waiting for them.
 		if err := lockActiveSenderAccount(ctx, tx, request.SenderID); err != nil {
@@ -110,26 +93,28 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 		if senderID != request.SenderID {
 			return ErrCredentialInvalid
 		}
-		claimed, err := claimSession(ctx, tx, request.SessionID, request.SenderID)
+		// The session may have closed or expired while the claim waited.
+		session, err := lockedSessionByID(ctx, tx, request.SessionID)
 		if err != nil {
 			return err
 		}
-		if !claimed {
-			// A concurrent authorization committed first. The caller keeps
-			// the idempotent or conflicting outcome of that claim.
-			owner, err := claimedSender(ctx, tx, request.SessionID)
-			if err != nil && !errors.Is(err, ErrSessionNotFound) {
-				return err
+		now = time.Now().UTC()
+		if err := checkClaim(session, request.SenderID, now); err != nil || session.AuthorizedSenderID != "" {
+			return err
+		}
+		// Registration and reservation writes can wait after the session is locked.
+		defer func() {
+			if err == nil && session.Expired(time.Now().UTC()) {
+				err = ErrSessionExpired
 			}
-			if owner == request.SenderID {
-				return nil
-			}
-			return ErrSessionClaimed
+		}()
+		if err := claimSession(ctx, tx, request.SessionID, request.SenderID); err != nil {
+			return err
 		}
 
 		switch session.Mode {
 		case ModeNewReceiver, ModeAddSender:
-			return s.authorizeAssociation(ctx, tx, session, request, now)
+			return s.authorizeAssociation(ctx, tx, session, request)
 		case ModeRecoverReceiver:
 			return s.authorizeRecovery(ctx, tx, session, request, proof)
 		default:
@@ -145,6 +130,23 @@ func (s *Service) Authorize(ctx context.Context, request AuthorizeRequest, now t
 	}
 	s.sessionChanged(authorized, now)
 	return authorized, nil
+}
+
+func checkClaim(session Session, senderID string, now time.Time) error {
+	if session.AuthorizedSenderID != "" && session.AuthorizedSenderID != senderID {
+		return ErrSessionClaimed
+	}
+	if session.Expired(now) {
+		return ErrSessionExpired
+	}
+	if session.AuthorizedSenderID != "" {
+		if session.State == StateAwaitingConfirmation || session.State == StateCredentialReady {
+			return nil
+		}
+	} else if session.State == StateAwaitingAuthorization {
+		return nil
+	}
+	return ErrSessionClosed
 }
 
 // Cancel releases an unfinished session and its reservation. After an
@@ -243,7 +245,7 @@ func (s *Service) Resolve(ctx context.Context, token string, now time.Time) (Res
 // replacement reserves its own Pairing ID next to the association it intends
 // to retire, so the working association keeps forwarding until both clients
 // confirm the replacement.
-func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest, now time.Time) error {
+func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session Session, request AuthorizeRequest) error {
 	// The lock serializes this Sender's capacity decisions, so two concurrent
 	// claims cannot both see a free slot, and no claim interleaves with a
 	// replacement committing its activation.
@@ -258,13 +260,6 @@ func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session 
 		}
 	}
 
-	reserved := reservation{
-		pairingID:  newValue(),
-		senderID:   request.SenderID,
-		receiverID: session.ReceiverID,
-		alias:      request.Alias,
-		createdAt:  now,
-	}
 	// Re-pairing a Receiver the Sender already holds replaces that association
 	// without needing a free slot of its own, and inherits the Sender's own
 	// alias unless this claim supplies a replacement. A Receiver the Sender
@@ -274,8 +269,19 @@ func (s *Service) authorizeAssociation(ctx context.Context, tx *sql.Tx, session 
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	if session.Expired(now) {
+		return ErrSessionExpired
+	}
+	reserved := reservation{
+		pairingID:  newValue(),
+		senderID:   request.SenderID,
+		receiverID: session.ReceiverID,
+		alias:      request.Alias,
+		createdAt:  now,
+	}
 	if current.ID == "" {
-		held, err := countOtherReceivers(ctx, tx, request.SenderID, session.ReceiverID)
+		held, err := countOtherReceivers(ctx, tx, request.SenderID, session.ReceiverID, now)
 		if err != nil {
 			return err
 		}

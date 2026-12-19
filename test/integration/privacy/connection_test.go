@@ -25,10 +25,10 @@ func (e *environment) dial(t *testing.T, sessionID, credential string) *websocke
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(e.service.BaseURL, "http") +
-		"/v1/pairing-sessions/" + sessionID + "/events"
+		"/v2/pairing-sessions/" + sessionID + "/events"
 	socket, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + credential}},
-		Subprotocols: []string{"pin-glide.v1"},
+		Subprotocols: []string{"pin-glide.v2"},
 	})
 	if err != nil {
 		t.Fatalf("dial pairing channel %s: %v: %+v", url, err, response)
@@ -102,7 +102,7 @@ func TestWSSDiagnosticsCorrelateOneConnection(t *testing.T) {
 	environment := start(t)
 	sender := environment.sender(t, "code-wss", "openid-wss")
 
-	status, payload := environment.request(t, http.MethodPost, "/v1/pairing-sessions",
+	status, payload := environment.request(t, http.MethodPost, "/v2/pairing-sessions",
 		`{"mode":"new_receiver"}`, "")
 	if status != http.StatusCreated {
 		t.Fatalf("create Pairing Session status = %d: %s", status, payload)
@@ -120,7 +120,7 @@ func TestWSSDiagnosticsCorrelateOneConnection(t *testing.T) {
 	// The Sender's own subscription belongs to an authenticated session, so it
 	// claims the session first, exactly as its client does.
 	status, payload = environment.request(t, http.MethodPost,
-		"/v1/pairing-sessions/"+created.Session.SessionID+"/authorize",
+		"/v2/pairing-sessions/"+created.Session.SessionID+"/authorize",
 		`{"alias":"Diagnosed"}`, sender.UserSession.Token)
 	if status != http.StatusOK {
 		t.Fatalf("claim status = %d: %s", status, payload)
@@ -130,7 +130,7 @@ func TestWSSDiagnosticsCorrelateOneConnection(t *testing.T) {
 	// hands the service really travel through it.
 	senderSocket := environment.dial(t, created.Session.SessionID, sender.UserSession.Token)
 	receiverSocket := environment.dial(t, created.Session.SessionID, created.PairingToken)
-	writeFrame(t, senderSocket, `{"version":1,"type":"pairing_relay","sessionId":"`+
+	writeFrame(t, senderSocket, `{"version":2,"type":"pairing_relay","sessionId":"`+
 		created.Session.SessionID+`","payload":"`+relayedCanary+`"}`)
 	if relayed := readFrame(t, receiverSocket); relayed.Payload != relayedCanary {
 		t.Errorf("the peer received a %s frame without the handshake bytes this test sent",
@@ -139,7 +139,7 @@ func TestWSSDiagnosticsCorrelateOneConnection(t *testing.T) {
 
 	// A frame the channel cannot read is an error its own connection ends with
 	// its own meaning, while the peer's connection still ends normally.
-	writeFrame(t, senderSocket, `{"version":1,"type":"pairing_relay","sessionId":"`+
+	writeFrame(t, senderSocket, `{"version":2,"type":"pairing_relay","sessionId":"`+
 		created.Session.SessionID)
 	if closed := closeStatus(t, senderSocket); closed != websocket.StatusProtocolError {
 		t.Errorf("the failing connection closed with %d, want the protocol-error meaning", closed)

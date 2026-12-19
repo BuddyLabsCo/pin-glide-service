@@ -1,6 +1,6 @@
 import { settle } from '../harness/scenario.mjs';
+import { closeMeanings } from '../harness/scenario-contract.mjs';
 import {
-  closeMeaning,
   expectNoFrame,
   openDelivery,
   waitForPresence,
@@ -219,6 +219,7 @@ async function closeByFrame(session, pairing, send, code, reason) {
 }
 
 export async function frameClosures(session, pairing) {
+  const closeMeaning = closeMeanings(session.contracts);
   const missingCorrelation = await closeByFrame(
     session,
     pairing,

@@ -209,7 +209,7 @@ func TestActivationSurvivesCancellationAndBExpiry(t *testing.T) {
 
 	canceled, _ := environment.readySession(t, sender)
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+canceled.SessionID, "", sender.UserSession.Token); status != http.StatusGone {
+		"/v2/pairing-sessions/"+canceled.SessionID, "", sender.UserSession.Token); status != http.StatusGone {
 		t.Fatalf("cancel after activation = %d, want 410: %s", status, payload)
 	} else if code := decodeProblem(t, payload).Code; code != "pairing_session_closed" {
 		t.Errorf("cancel after activation code = %q, want pairing_session_closed", code)
@@ -232,7 +232,7 @@ func TestActivationSurvivesCancellationAndBExpiry(t *testing.T) {
 		t.Errorf("pairing after B expiry = %q, want active", state)
 	}
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+expired.SessionID, "", sender.UserSession.Token); status != http.StatusGone {
+		"/v2/pairing-sessions/"+expired.SessionID, "", sender.UserSession.Token); status != http.StatusGone {
 		t.Fatalf("cancel of an expired session = %d, want 410: %s", status, payload)
 	} else if code := decodeProblem(t, payload).Code; code != "pairing_session_expired" {
 		t.Errorf("cancel of an expired session code = %q, want pairing_session_expired", code)

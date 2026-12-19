@@ -97,7 +97,7 @@ func TestOwnerRevocationClosesOneReceiverForEverySender(t *testing.T) {
 	var control protocol.DeviceRevoked
 	readFrame(t, held, &control)
 	if control.Version != protocol.WSSVersion || control.Type != "device_revoked" || control.ReceiverID != revoked.ReceiverID {
-		t.Errorf("revocation control = %+v, want version 1 device_revoked of %s", control, revoked.ReceiverID)
+		t.Errorf("revocation control = %+v, want version 2 device_revoked of %s", control, revoked.ReceiverID)
 	}
 	closing, cancelClosing := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelClosing()
@@ -138,7 +138,7 @@ func TestOwnerRevocationClosesOneReceiverForEverySender(t *testing.T) {
 
 	// The Account's Senders keep their own authority and see only the Receiver
 	// that survived.
-	status, payload = environment.request(t, http.MethodGet, "/v1/self/receivers", "", first.UserSession.Token)
+	status, payload = environment.request(t, http.MethodGet, "/v2/self/receivers", "", first.UserSession.Token)
 	if status != http.StatusOK {
 		t.Fatalf("own Receiver list = %d, want 200: %s", status, payload)
 	}

@@ -23,7 +23,7 @@ import (
 func (e *environment) complete(t *testing.T, sessionID, credential string) (int, sessionView, []byte) {
 	t.Helper()
 
-	status, payload := e.post(t, "/v1/pairing-sessions/"+sessionID+"/complete",
+	status, payload := e.post(t, "/v2/pairing-sessions/"+sessionID+"/complete",
 		`{"keyConfirmation":"confirmed"}`, credential)
 	if status != http.StatusOK {
 		return status, sessionView{}, payload
@@ -46,7 +46,7 @@ func (e *environment) redeem(t *testing.T, sessionID, credential, operationID st
 	t.Helper()
 
 	body := fmt.Sprintf(`{"operationId":%q,"attempt":%d}`, operationID, attempt)
-	status, payload := e.post(t, "/v1/pairing-sessions/"+sessionID+"/receiver-token", body, credential)
+	status, payload := e.post(t, "/v2/pairing-sessions/"+sessionID+"/receiver-token", body, credential)
 	if status != http.StatusOK {
 		return status, issuedCredential{}, payload
 	}
@@ -256,7 +256,7 @@ func TestCredentialReadyNotifiesOnlyTheReceiverAndRedemptionReturnsItOnce(t *tes
 	}
 
 	response, payload := environment.postResponse(t,
-		"/v1/pairing-sessions/"+created.SessionID+"/receiver-token",
+		"/v2/pairing-sessions/"+created.SessionID+"/receiver-token",
 		`{"operationId":"op-redeem","attempt":0}`, token)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("redemption status = %d: %s", response.StatusCode, payload)
@@ -372,7 +372,7 @@ func TestIssuanceRejectsUnsupportedAttempts(t *testing.T) {
 		`{"operationId":"","attempt":0}`,
 		`{"attempt":0}`,
 	} {
-		status, payload := environment.post(t, "/v1/pairing-sessions/"+created.SessionID+"/receiver-token", body, token)
+		status, payload := environment.post(t, "/v2/pairing-sessions/"+created.SessionID+"/receiver-token", body, token)
 		if status != http.StatusUnprocessableEntity {
 			t.Errorf("redemption %s = %d, want 422: %s", body, status, payload)
 		}

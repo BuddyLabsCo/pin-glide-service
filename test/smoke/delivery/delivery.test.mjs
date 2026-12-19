@@ -209,7 +209,11 @@ test('Delivery evidence records published operations and messages with their sou
   const recorded = [];
   const session = {
     requestIds: ['request-1'],
-    target: { ...TARGET, sourceCommit: 'source-commit' },
+    contracts: {
+      sourceCommit: 'source-commit',
+      openapiText: 'operationId: PostMessages\noperationId: GetMessage\n',
+      asyncapiText: 'name: delivery\nname: receipt\n',
+    },
     evidence: { record(entry) { recorded.push(entry); } },
   };
   await runDeliveryScenario(

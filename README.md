@@ -44,14 +44,19 @@ make dev-stop       # stop and remove this checkout's local container and volume
 
 ## Smoke test
 
-The smoke runner creates or updates `/srv/pin-glide-smoke`, patches its `.env`, installs the requested release, and runs the full local acceptance journey.
+The smoke runner exercises published v1 releases declared in `test/smoke/release-support.json`. It creates or updates `/srv/pin-glide-smoke` and installs the selected release.
 
 ```sh
-PIN_GLIDE_SMOKE_RELEASE=X.Y.Z \
-  node test/smoke/runner.mjs --integration-ready
+node test/smoke/runner.mjs --integration-ready --release 0.1.6
 ```
 
 Requirements: Docker, Go, GHCR access to the released images, a Bailian API key, and passwordless `sudo`.
+
+Run v2 Pairing and Receiver scenarios against the service in this checkout using disposable PostgreSQL.
+
+```sh
+go test -tags=integration ./test/integration/pairing
+```
 
 Additional checks:
 

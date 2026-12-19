@@ -19,16 +19,20 @@ import (
 // A recover_receiver report instead states which existing Pairing keys the
 // reporting side still holds, so the session reaches credential_ready once
 // both sides have reported and every association whose key was lost is gone.
-func (s *Service) Complete(ctx context.Context, request CompleteRequest, now time.Time) (Session, error) {
+func (s *Service) Complete(ctx context.Context, request CompleteRequest) (Session, error) {
 	if request.KeyConfirmation != KeyConfirmed && request.KeyConfirmation != KeyNotAvailable {
 		return Session{}, ErrInvalidMode
+	}
+	expiryError := ErrSessionExpired
+	if request.SenderID == "" {
+		expiryError = ErrCredentialExpired
 	}
 
 	superseded := false
 	// A recovery report still announces the association its Sender no longer
 	// holds and the sessions whose reservation closed, once the commit is done.
 	outcome := recoveryOutcome{}
-	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
+	err := s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		session, err := lockedSessionByID(ctx, tx, request.SessionID)
 		if err != nil {
 			return err
@@ -36,14 +40,16 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest, now tim
 		if err := authorizeParticipant(session, request.SenderID, request.Token); err != nil {
 			return err
 		}
+		now := time.Now().UTC()
 		if session.Expired(now) {
-			// Credential validity comes before protected session state, so the
-			// restricted credential reports its own expiry.
-			if request.SenderID == "" {
-				return ErrCredentialExpired
-			}
-			return ErrSessionExpired
+			return expiryError
 		}
+		// A replacement may wait on the current Pairing's row during activation.
+		defer func() {
+			if err == nil && session.Expired(time.Now().UTC()) {
+				err = expiryError
+			}
+		}()
 		if session.Mode != ModeRecoverReceiver && (request.KeyConfirmation != KeyConfirmed || len(request.RetainedPairingIDs) > 0) {
 			// Only a recovery reports a missing key or the key inventory of a
 			// Receiver.
@@ -68,6 +74,19 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest, now tim
 			outcome, err = s.completeRecovery(ctx, tx, session, request, now)
 			return err
 		}
+		senderConfirmed := session.SenderConfirmedAt != nil || request.SenderID != ""
+		receiverConfirmed := session.ReceiverConfirmedAt != nil || request.SenderID == ""
+		finalReport := senderConfirmed && receiverConfirmed
+		if finalReport {
+			// Another claim can reuse the slot as soon as this reservation expires.
+			if err := lockSender(ctx, tx, session.AuthorizedSenderID); err != nil {
+				return err
+			}
+			now = time.Now().UTC()
+			if session.Expired(now) {
+				return expiryError
+			}
+		}
 		if request.SenderID != "" {
 			if err := confirmSender(ctx, tx, session.ID, now); err != nil {
 				return err
@@ -76,9 +95,7 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest, now tim
 			return err
 		}
 
-		senderConfirmed := session.SenderConfirmedAt != nil || request.SenderID != ""
-		receiverConfirmed := session.ReceiverConfirmedAt != nil || request.SenderID == ""
-		if !senderConfirmed || !receiverConfirmed {
+		if !finalReport {
 			return nil
 		}
 		if err := activatePairing(ctx, tx, session, now); err != nil {
@@ -107,6 +124,7 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest, now tim
 	if err != nil {
 		return Session{}, storageError(err)
 	}
+	now := time.Now().UTC()
 	s.sessionChanged(completed, now)
 	if superseded {
 		return Session{}, ErrOperationSuperseded
@@ -141,7 +159,7 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 	supersededAccess := ""
 	stale := false
 	replaced := []string{}
-	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
+	err := s.inTransaction(ctx, func(tx *sql.Tx) (err error) {
 		// The restricted credential decides its own validity before the
 		// session's protected state: an expired B is an expired credential.
 		session, err := sessionByTokenDigest(ctx, tx, digest(request.Token))
@@ -168,6 +186,16 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 		if err != nil {
 			return err
 		}
+		now = time.Now().UTC()
+		if session.Expired(now) {
+			return ErrCredentialExpired
+		}
+		// Rotating R may wait on the current credential's row.
+		defer func() {
+			if err == nil && session.Expired(time.Now().UTC()) {
+				err = ErrCredentialExpired
+			}
+		}()
 
 		switch session.Mode {
 		case ModeAddSender:

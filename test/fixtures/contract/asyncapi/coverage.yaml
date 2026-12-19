@@ -22,7 +22,7 @@ servers:
 
 channels:
   receiverEvents:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
     title: Receiver delivery and control
     messages:
       delivery:

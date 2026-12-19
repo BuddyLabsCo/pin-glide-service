@@ -117,7 +117,7 @@ func TestPairingCapacityIsAtomicAndReleasesOnCancellation(t *testing.T) {
 	// Cancelling a claimed unfinished session releases its reservation, so the
 	// refused Receiver can be paired afterwards.
 	if status, payload := environment.request(t, http.MethodDelete,
-		"/v1/pairing-sessions/"+first.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
+		"/v2/pairing-sessions/"+first.SessionID, "", sender.UserSession.Token); status != http.StatusNoContent {
 		t.Fatalf("cancel status = %d, want 204: %s", status, payload)
 	}
 	if status, _, payload := environment.authorize(t, vacated.SessionID, "", sender.UserSession.Token); status != http.StatusOK {
@@ -140,7 +140,7 @@ func TestPairingCapacityIsAtomicAndReleasesOnCancellation(t *testing.T) {
 	}
 
 	// A cancelled session stays closed for its former participants.
-	if status, payload := environment.post(t, "/v1/pairing-sessions/"+first.SessionID+"/authorize", `{}`, sender.UserSession.Token); status != http.StatusGone {
+	if status, payload := environment.post(t, "/v2/pairing-sessions/"+first.SessionID+"/authorize", `{}`, sender.UserSession.Token); status != http.StatusGone {
 		t.Errorf("cancelled session claim = %d, want 410: %s", status, payload)
 	}
 }

@@ -58,7 +58,7 @@ func (s *receiverStub) AdmitReceiver(_ context.Context, credential string, _ tim
 // ConfirmReceiverConnection revalidates one generation under the stub's own
 // boundary. refuse stands in for a generation change that committed while the
 // upgrade was in flight.
-func (s *receiverStub) ConfirmReceiverConnection(_ context.Context, receiverID string, generation int64) error {
+func (s *receiverStub) ConfirmReceiverConnection(ctx context.Context, receiverID string, generation int64) error {
 	s.mutex.Lock()
 	entered, gate := s.entered, s.gate
 	s.mutex.Unlock()
@@ -70,7 +70,11 @@ func (s *receiverStub) ConfirmReceiverConnection(_ context.Context, receiverID s
 		}
 	}
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
 	s.mutex.Lock()
@@ -89,7 +93,7 @@ func (s *receiverStub) holdConfirm() (entered <-chan struct{}, release func()) {
 	defer s.mutex.Unlock()
 	s.entered = make(chan struct{}, 1)
 	s.gate = make(chan struct{})
-	return s.entered, func() { close(s.gate) }
+	return s.entered, sync.OnceFunc(func() { close(s.gate) })
 }
 
 // supersede commits the next generation of one Receiver, the way an approved
@@ -296,6 +300,7 @@ func TestShutdownEndsAnUpgradeStillCommitting(t *testing.T) {
 	receivers := newReceiverStub("receiver-1")
 	channel := newReceiverChannel(t, receivers, presence)
 	entered, release := receivers.holdConfirm()
+	defer release()
 
 	ended := make(chan error, 1)
 	go func() {
@@ -311,6 +316,19 @@ func TestShutdownEndsAnUpgradeStillCommitting(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the upgrade never reached its final commit")
 	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	ctx = observability.WithCredential(ctx, "Bearer receiver-1:1")
+	duplicate := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v2/receiver/events", nil)
+	duplicate.Header.Set("Sec-WebSocket-Protocol", protocol.Subprotocol)
+	if err := channel.socket.Serve(httptest.NewRecorder(), duplicate, func() {}); err != ErrReceiverAlreadyConnected {
+		t.Errorf("duplicate upgrade = %v, want %v", err, ErrReceiverAlreadyConnected)
+	}
+	if state := presence.State("receiver-1"); state.Online {
+		t.Errorf("a reserved upgrade published %+v, want offline", state)
+	}
+
 	channel.socket.Close()
 	release()
 
@@ -409,7 +427,7 @@ func TestDeviceRevokedReportsTheControlThenCloses(t *testing.T) {
 		t.Fatalf("decode revocation control: %v: %s", err, data)
 	}
 	if control.Version != protocol.WSSVersion || control.Type != "device_revoked" || control.ReceiverID != "receiver-1" {
-		t.Errorf("revocation control = %+v, want version 1 type device_revoked of receiver-1", control)
+		t.Errorf("revocation control = %+v, want version 2 type device_revoked of receiver-1", control)
 	}
 
 	if _, _, err := socket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {

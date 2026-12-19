@@ -96,7 +96,7 @@ info:
   version: 0.1.0
 channels:
   events:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
     messages:
       converted:
         payload:
@@ -142,7 +142,7 @@ func TestAssembleRejectsAnUnsupportedSharedSchemaConstruct(t *testing.T) {
 asyncapi: 3.1.0
 channels:
   events:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
     messages:
       unsupported:
         payload:
@@ -172,7 +172,7 @@ func TestAssembleRejectsDefinitionsItCannotPublish(t *testing.T) {
 asyncapi: 3.1.0
 channels:
   events:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
     messages:
       missing:
         payload:
@@ -187,7 +187,7 @@ operations: {}
 asyncapi: 3.1.0
 channels:
   events:
-    address: /v1/receiver/events
+    address: /v2/receiver/events
     messages:
       external:
         payload:

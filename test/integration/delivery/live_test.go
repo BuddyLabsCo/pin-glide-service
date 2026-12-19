@@ -104,11 +104,11 @@ func TestOnlyCorrelatedReceiptsConfirmADelivery(t *testing.T) {
 	// Each of these frames is readable, but none of them acknowledges this
 	// delivery: another Receiver connection, another Message and another
 	// Sender. The delivery connection itself stays open.
-	writeFrame(t, other, fmt.Sprintf(`{"version":1,"type":"receipt","senderId":%q,"messageId":%q}`,
+	writeFrame(t, other, fmt.Sprintf(`{"version":2,"type":"receipt","senderId":%q,"messageId":%q}`,
 		sender.SenderID, messageID))
-	writeFrame(t, socket, fmt.Sprintf(`{"version":1,"type":"receipt","senderId":%q,"messageId":"message-other"}`,
+	writeFrame(t, socket, fmt.Sprintf(`{"version":2,"type":"receipt","senderId":%q,"messageId":"message-other"}`,
 		sender.SenderID))
-	writeFrame(t, socket, fmt.Sprintf(`{"version":1,"type":"receipt","senderId":"sender-other","messageId":%q}`,
+	writeFrame(t, socket, fmt.Sprintf(`{"version":2,"type":"receipt","senderId":"sender-other","messageId":%q}`,
 		messageID))
 
 	status, response, payload := awaitUpload(t, answered)
@@ -311,7 +311,7 @@ func TestRejectedFrameEndsTheConnectionWithItsOwnStatus(t *testing.T) {
 	receiverID, _, receiverToken := environment.paired(t, sender, "Framing")
 	socket := receiverConnected(t, environment, receiverToken)
 
-	writeFrame(t, socket, `{"version":1,"type":"delivery"}`)
+	writeFrame(t, socket, `{"version":2,"type":"delivery"}`)
 
 	closed, cancelClosed := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelClosed()

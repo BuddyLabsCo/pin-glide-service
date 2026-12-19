@@ -12,7 +12,7 @@ func TestPublishedHTTPDescriptionIncludesQQRecoveryProof(t *testing.T) {
 	description := published(t)
 	operation := operationOf(t, description, operationContract{
 		OperationID: "PostPairingSessionAuthorize",
-		Path:        "/v1/pairing-sessions/{id}/authorize",
+		Path:        "/v2/pairing-sessions/{id}/authorize",
 		Method:      "post",
 	})
 

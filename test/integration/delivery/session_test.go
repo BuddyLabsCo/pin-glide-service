@@ -166,7 +166,7 @@ func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 func (e *environment) paired(t *testing.T, sender bundle, alias string) (receiverID, pairingID, receiverToken string) {
 	t.Helper()
 
-	status, payload := e.request(t, http.MethodPost, "/v1/pairing-sessions", `{"mode":"new_receiver"}`, "")
+	status, payload := e.request(t, http.MethodPost, "/v2/pairing-sessions", `{"mode":"new_receiver"}`, "")
 	if status != http.StatusCreated {
 		t.Fatalf("create Pairing Session status = %d: %s", status, payload)
 	}
@@ -182,7 +182,7 @@ func (e *environment) paired(t *testing.T, sender bundle, alias string) (receive
 	}
 	sessionID, restricted := created.Session.SessionID, created.PairingToken
 
-	status, payload = e.request(t, http.MethodPost, "/v1/pairing-sessions/"+sessionID+"/authorize",
+	status, payload = e.request(t, http.MethodPost, "/v2/pairing-sessions/"+sessionID+"/authorize",
 		`{"alias":"`+alias+`"}`, sender.UserSession.Token)
 	if status != http.StatusOK {
 		t.Fatalf("claim status = %d: %s", status, payload)
@@ -195,14 +195,14 @@ func (e *environment) paired(t *testing.T, sender bundle, alias string) (receive
 	}
 
 	for _, credential := range []string{sender.UserSession.Token, restricted} {
-		status, payload = e.request(t, http.MethodPost, "/v1/pairing-sessions/"+sessionID+"/complete",
+		status, payload = e.request(t, http.MethodPost, "/v2/pairing-sessions/"+sessionID+"/complete",
 			`{"keyConfirmation":"confirmed"}`, credential)
 		if status != http.StatusOK {
 			t.Fatalf("key-confirmation report status = %d: %s", status, payload)
 		}
 	}
 
-	status, payload = e.request(t, http.MethodPost, "/v1/pairing-sessions/"+sessionID+"/receiver-token",
+	status, payload = e.request(t, http.MethodPost, "/v2/pairing-sessions/"+sessionID+"/receiver-token",
 		`{"operationId":"op-`+sessionID+`","attempt":0}`, restricted)
 	if status != http.StatusOK {
 		t.Fatalf("redemption status = %d: %s", status, payload)
@@ -339,7 +339,7 @@ func receiverConnected(t *testing.T, e *environment, credential string) *websock
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	socket, response, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.service.BaseURL, "http")+"/v1/receiver/events",
+	socket, response, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.service.BaseURL, "http")+"/v2/receiver/events",
 		&websocket.DialOptions{
 			HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + credential}},
 			Subprotocols: []string{protocol.Subprotocol},
@@ -395,7 +395,7 @@ func expectNoDelivery(t *testing.T, socket *websocket.Conn) {
 func receipt(t *testing.T, socket *websocket.Conn, frame protocol.Delivery) {
 	t.Helper()
 
-	writeFrame(t, socket, fmt.Sprintf(`{"version":1,"type":"receipt","senderId":%q,"messageId":%q}`,
+	writeFrame(t, socket, fmt.Sprintf(`{"version":2,"type":"receipt","senderId":%q,"messageId":%q}`,
 		frame.SenderID, frame.MessageID))
 }
 

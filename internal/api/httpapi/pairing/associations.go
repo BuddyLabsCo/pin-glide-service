@@ -24,7 +24,7 @@ type ReceiverList struct {
 	Items []protocol.ReceiverAssociation `json:"items" nullable:"false" doc:"The Sender's own active associations; empty when it has none"`
 }
 
-// PairingAlias is the accepted PATCH /v1/self/pairings/{id} body: the owning
+// PairingAlias is the accepted PATCH /v2/self/pairings/{id} body: the owning
 // Sender's own alias for one association. An empty value clears it.
 type PairingAlias struct {
 	Alias string `json:"alias" required:"true" maxLength:"256" doc:"Replacement alias for the Sender's own association; an empty value clears it"`
@@ -56,13 +56,13 @@ func registerAssociations(api huma.API, handlers Handlers) {
 	registerRemovePairing(api, handlers)
 }
 
-// registerListReceivers installs GET /v1/self/receivers.
+// registerListReceivers installs GET /v2/self/receivers.
 func registerListReceivers(api huma.API, handlers Handlers) {
 	huma.Register(api, huma.Operation{
 		OperationID: "GetSelfReceivers",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodGet,
-		Path:        "/v1/self/receivers",
+		Path:        "/v2/self/receivers",
 		Summary:     "List the Sender's own Receiver associations",
 		Description: "Returns every active association the authenticated Sender owns: the Receiver it forwards to, the Pairing ID both clients stored the Pairing key under, the Sender's own alias, and the Receiver's current presence with the time that state last changed. " +
 			"Only this Sender's own associations appear: another Sender sharing the same Receiver is invisible here, and a pending reservation appears only as its Pairing Session. " +
@@ -93,14 +93,14 @@ func registerListReceivers(api huma.API, handlers Handlers) {
 	})
 }
 
-// registerRenamePairing installs PATCH /v1/self/pairings/{id}: the owning
+// registerRenamePairing installs PATCH /v2/self/pairings/{id}: the owning
 // Sender's own alias changes, and nothing else about the association does.
 func registerRenamePairing(api huma.API, handlers Handlers) {
 	huma.Register(api, huma.Operation{
 		OperationID: "PatchSelfPairing",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodPatch,
-		Path:        "/v1/self/pairings/{id}",
+		Path:        "/v2/self/pairings/{id}",
 		Summary:     "Rename the Sender's own association alias",
 		Description: "Replaces the authenticated Sender's own alias for one of its active associations and returns that association as it now is, with the Receiver's current presence. An empty alias clears the Sender's own label. " +
 			"The Pairing identity, its Receiver, the Receiver's delivery connection and every other Sender's association are untouched. " +
@@ -130,14 +130,14 @@ func registerRenamePairing(api huma.API, handlers Handlers) {
 	})
 }
 
-// registerRemovePairing installs DELETE /v1/self/pairings/{id}: the Sender
+// registerRemovePairing installs DELETE /v2/self/pairings/{id}: the Sender
 // withdraws its own authorization, and every shared resource survives it.
 func registerRemovePairing(api huma.API, handlers Handlers) {
 	huma.Register(api, huma.Operation{
 		OperationID: "DeleteSelfPairing",
 		Tags:        []string{TagPairing},
 		Method:      http.MethodDelete,
-		Path:        "/v1/self/pairings/{id}",
+		Path:        "/v2/self/pairings/{id}",
 		Summary:     "Remove the Sender's own association",
 		Description: "Removes this Sender's own authorization to forward to a Receiver and answers 204. The Receiver credential, its delivery connection and every other Sender's association survive, and the removed association keeps its durable identity. " +
 			"The Sender's unfinished association work for the same Receiver is canceled with it, so a later key-confirmation report cannot recreate the association those clients removed; a connected Receiver is told with pairing_removed on its delivery connection, which stays open. " +

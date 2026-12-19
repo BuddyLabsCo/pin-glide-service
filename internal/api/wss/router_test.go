@@ -69,7 +69,7 @@ func TestRouterRoutesChannelsAndReportsRefusedSubscriptions(t *testing.T) {
 	mux := http.NewServeMux()
 	Register(mux, router)
 
-	paths := []string{"/v1/pairing-sessions/session-a/events", "/v1/receiver/events"}
+	paths := []string{"/v2/pairing-sessions/session-a/events", "/v2/receiver/events"}
 	for _, path := range paths {
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))

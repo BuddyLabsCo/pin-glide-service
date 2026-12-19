@@ -371,7 +371,7 @@ func TestAccountSwitchSerializesWithAnInFlightKeyConfirmation(t *testing.T) {
 	go func() {
 		defer wait.Done()
 		confirmedStatus, confirmedPayload, _, confirmedFailure = concurrentPost(environment,
-			"/v1/pairing-sessions/session-switch-race-lock/complete",
+			"/v2/pairing-sessions/session-switch-race-lock/complete",
 			`{"keyConfirmation":"confirmed"}`, switcher.UserSession.Token)
 	}()
 	waitForPausedConfirmation(t, environment)
@@ -435,7 +435,7 @@ func TestAccountSwitchRejectsAClaimWaitingForCleanup(t *testing.T) {
 	}
 	switched := post(logoutPath, switchAccountBody)
 	switchBackend := harness.WaitForBlockedBackend(t, e.pool, blocker)
-	claimed := post("/v1/pairing-sessions/session-switch-unclaimed/authorize", "{}")
+	claimed := post("/v2/pairing-sessions/session-switch-unclaimed/authorize", "{}")
 	harness.WaitForBlockedBackend(t, e.pool, switchBackend)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)

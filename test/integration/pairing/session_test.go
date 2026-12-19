@@ -139,7 +139,7 @@ func (e *environment) createSession(t *testing.T, mode, receiverID, credential s
 	if receiverID != "" {
 		body = `{"mode":"` + mode + `","receiverId":"` + receiverID + `"}`
 	}
-	status, payload := e.post(t, "/v1/pairing-sessions", body, credential)
+	status, payload := e.post(t, "/v2/pairing-sessions", body, credential)
 	if status != http.StatusCreated {
 		t.Fatalf("create %s session status = %d, want 201: %s", mode, status, payload)
 	}
@@ -167,7 +167,7 @@ func (e *environment) createSession(t *testing.T, mode, receiverID, credential s
 func (e *environment) createRecovery(t *testing.T, receiverID string) (sessionView, string) {
 	t.Helper()
 
-	status, payload := e.post(t, "/v1/pairing-sessions",
+	status, payload := e.post(t, "/v2/pairing-sessions",
 		`{"mode":"recover_receiver","receiverId":"`+receiverID+`"}`, "")
 	if status != http.StatusCreated {
 		t.Fatalf("create recovery session status = %d, want 201: %s", status, payload)
@@ -200,7 +200,7 @@ func (e *environment) authorize(t *testing.T, sessionID, alias, credential strin
 func (e *environment) claim(t *testing.T, sessionID, body, credential string) (int, sessionView, []byte) {
 	t.Helper()
 
-	status, payload := e.post(t, "/v1/pairing-sessions/"+sessionID+"/authorize", body, credential)
+	status, payload := e.post(t, "/v2/pairing-sessions/"+sessionID+"/authorize", body, credential)
 	if status != http.StatusOK {
 		return status, sessionView{}, payload
 	}
@@ -217,10 +217,10 @@ func (e *environment) dial(t *testing.T, sessionID, credential string) *websocke
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	url := "ws" + strings.TrimPrefix(e.service.BaseURL, "http") + "/v1/pairing-sessions/" + sessionID + "/events"
+	url := "ws" + strings.TrimPrefix(e.service.BaseURL, "http") + "/v2/pairing-sessions/" + sessionID + "/events"
 	socket, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + credential}},
-		Subprotocols: []string{"pin-glide.v1"},
+		Subprotocols: []string{"pin-glide.v2"},
 	})
 	if err != nil {
 		t.Fatalf("dial pairing channel: %v", err)
@@ -237,10 +237,10 @@ func dialDelivery(t *testing.T, service *harness.Service, credential string) (*w
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	url := "ws" + strings.TrimPrefix(service.BaseURL, "http") + "/v1/receiver/events"
+	url := "ws" + strings.TrimPrefix(service.BaseURL, "http") + "/v2/receiver/events"
 	socket, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + credential}},
-		Subprotocols: []string{"pin-glide.v1"},
+		Subprotocols: []string{"pin-glide.v2"},
 	})
 	if err != nil {
 		return nil, response, err
@@ -368,7 +368,7 @@ func TestPairingSessionCreationAndSenderClaim(t *testing.T) {
 
 	// The restricted credential opens the channel for the Receiver side and
 	// never authorizes management.
-	if status, payload := environment.post(t, "/v1/pairing-sessions/"+created.SessionID+"/authorize", `{}`, token); status != http.StatusUnauthorized {
+	if status, payload := environment.post(t, "/v2/pairing-sessions/"+created.SessionID+"/authorize", `{}`, token); status != http.StatusUnauthorized {
 		t.Errorf("restricted credential authorized a claim: %d %s", status, payload)
 	}
 
@@ -387,7 +387,7 @@ func TestPairingSessionCreationAndSenderClaim(t *testing.T) {
 // relayFrame builds one pairing_relay frame carrying already padded-Base64
 // handshake bytes.
 func relayFrame(sessionID, payload string) string {
-	return `{"version":1,"type":"pairing_relay","sessionId":"` + sessionID + `","payload":"` + payload + `"}`
+	return `{"version":2,"type":"pairing_relay","sessionId":"` + sessionID + `","payload":"` + payload + `"}`
 }
 
 // writeFrame sends one application frame.

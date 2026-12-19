@@ -4,10 +4,9 @@ import { WebSocketClosedError } from '../harness/websocket.mjs';
 import { expectNoMessage, expectSocketClose } from '../harness/socket-assertions.mjs';
 import { runScenario } from '../harness/scenario.mjs';
 import { associations } from './helpers.mjs';
-import { closeMeaning, contractEvidence } from '../harness/scenario-contract.mjs';
+import { contractEvidence } from '../harness/scenario-contract.mjs';
 
 export { expectNoMessage as expectNoFrame, expectSocketClose };
-export { closeMeaning };
 
 const wssNames = {
   pairingState: 'pairing_state',

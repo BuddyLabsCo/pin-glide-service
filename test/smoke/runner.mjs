@@ -9,6 +9,7 @@ import { Evidence } from './harness/evidence.mjs';
 import { runExcludedProviderEvidence } from './harness/excluded-provider.mjs';
 import { createFixturePlan } from './harness/fixtures.mjs';
 import { SmokeBlocked, SmokeHttp, SmokeProblem } from './harness/http.mjs';
+import { loadReleaseContracts } from './harness/scenario-contract.mjs';
 import { summarizeCompose } from './installation/installation.mjs';
 import { modelConfiguration } from './environment/configuration.mjs';
 import { runModelScenarios } from './model/index.mjs';
@@ -146,6 +147,7 @@ async function check({ target, evidence, onPreflight = () => {} }) {
   const release = await validatePublishedRelease({ target, root });
   target.sourceCommit = release.sourceCommit;
   target.authPaths = release.authPaths;
+  const contracts = await loadReleaseContracts(root, release.sourceCommit);
   evidence.record({
     scenario: 'published release and contracts',
     status: 'passed',
@@ -268,6 +270,7 @@ async function check({ target, evidence, onPreflight = () => {} }) {
       http,
       database,
       release,
+      contracts,
       model,
       postgresImage: running.postgres.reference,
     };
@@ -324,6 +327,7 @@ async function integration({
       target,
       remote: checkResult.remote,
       http: checkResult.http,
+      contracts: checkResult.contracts,
       evidence,
       plan,
       retentionCleanup: (fixturePlan, runIDs) => checkResult.remote.sql(

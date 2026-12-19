@@ -72,10 +72,11 @@ stray shell export cannot retarget or re-expose the installation. `install.sh`
 writes snapshots as the invoking `SUDO_UID` and `SUDO_GID` when called under
 `sudo`, so the operator can read the archive.
 
-No YAML asset hash is validated. The runner still rejects draft or prerelease
-tags, checks the release source commit, validates the declared upgrade origin,
-and verifies that every scenario names a published HTTP operation or WSS
-message. Repository-wide contract checks remain part of `make check-contracts`.
+The runner checks each scenario against the OpenAPI and AsyncAPI files at the
+published release's source commit and records their digests. The commit must be
+available in the local Git repository. The runner also checks release status
+and the declared upgrade origin. Use `make check-contracts` to validate the
+current checkout's contracts.
 
 ## Evidence classes
 
@@ -136,11 +137,16 @@ identities and expiring credentials never enter the release ledger.
 
 ## Commands and evidence
 
-Guarded local journey:
+Run the guarded journey against a declared published release. The 0.1.5 and 0.1.6 releases use v1 HTTP and WebSocket fixtures.
 
 ```sh
-PIN_GLIDE_SMOKE_RELEASE=0.1.6 \
-  node test/smoke/runner.mjs --integration-ready
+node test/smoke/runner.mjs --integration-ready --release 0.1.6
+```
+
+Run the v2 Pairing and Receiver scenarios against the current checkout using the integration harness. The harness starts the service with disposable PostgreSQL and a fake Casdoor endpoint.
+
+```sh
+go test -tags=integration ./test/integration/pairing
 ```
 
 Evidence defaults to the ignored `test/smoke/evidence/` directory with mode

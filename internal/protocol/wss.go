@@ -2,11 +2,11 @@ package protocol
 
 import "time"
 
-// WSSVersion is the only application message version the v1 surface accepts.
-const WSSVersion = 1
+// WSSVersion is the only application message version the v2 surface accepts.
+const WSSVersion = 2
 
 // Subprotocol is the WebSocket subprotocol the service negotiates.
-const Subprotocol = "pin-glide.v1"
+const Subprotocol = "pin-glide.v2"
 
 // WSSCode is one stable machine-readable code the WSS surface reports. The
 // published description carries the same set, so a code the service can send
@@ -34,7 +34,7 @@ var WSSCodes = []WSSCode{
 	{InternalError, "An unexpected server failure occurred."},
 }
 
-// CloseCode is one documented WebSocket Close meaning of the v1 surface.
+// CloseCode is one documented WebSocket Close meaning of the v2 surface.
 type CloseCode struct {
 	// Code is the standard WebSocket status code.
 	Code int
@@ -72,7 +72,7 @@ func CloseReason(code int) string {
 // PairingRelayIn is one opaque handshake message a participant sends. The
 // service neither inspects nor keeps the payload.
 type PairingRelayIn struct {
-	Version   int    `json:"version" doc:"Application message version; always 1"`
+	Version   int    `json:"version" doc:"WebSocket application message version, always 2"`
 	Type      string `json:"type" doc:"Message type; pairing_relay on this direction"`
 	SessionID string `json:"sessionId" doc:"Pairing Session this handshake belongs to"`
 	Payload   string `json:"payload" doc:"Padded-Base64 opaque handshake bytes"`
@@ -82,7 +82,7 @@ type PairingRelayIn struct {
 // The payload is the sender's bytes unchanged; the side is derived from
 // authentication rather than chosen by the caller.
 type PairingRelayOut struct {
-	Version   int    `json:"version" doc:"Application message version; always 1"`
+	Version   int    `json:"version" doc:"WebSocket application message version, always 2"`
 	Type      string `json:"type" doc:"Message type; pairing_relay"`
 	SessionID string `json:"sessionId" doc:"Pairing Session this handshake belongs to"`
 	Side      string `json:"side" doc:"Participant the bytes came from; sender or receiver"`
@@ -92,7 +92,7 @@ type PairingRelayOut struct {
 // PairingState is the initial and on-change session snapshot. It is also the
 // only place either participant reads the session's current state.
 type PairingState struct {
-	Version int                `json:"version" doc:"Application message version; always 1"`
+	Version int                `json:"version" doc:"WebSocket application message version, always 2"`
 	Type    string             `json:"type" doc:"Message type; pairing_state"`
 	Session PairingSessionView `json:"session" doc:"Current Pairing Session view"`
 }
@@ -101,7 +101,7 @@ type PairingState struct {
 // first Receiver credential can be redeemed. It is sent only to the restricted
 // B subscriber and carries no credential, QR PSK or client key material.
 type CredentialReady struct {
-	Version    int       `json:"version" doc:"Application message version; always 1"`
+	Version    int       `json:"version" doc:"WebSocket application message version, always 2"`
 	Type       string    `json:"type" doc:"Message type; credential_ready"`
 	SessionID  string    `json:"sessionId" doc:"Pairing Session whose credential is ready"`
 	ReceiverID string    `json:"receiverId" doc:"Receiver the credential belongs to"`
@@ -114,7 +114,7 @@ type CredentialReady struct {
 // and every other Sender's Pairing are unaffected, so the message changes
 // forwarding authority without ending the channel.
 type PairingRemoved struct {
-	Version   int    `json:"version" doc:"Application message version; always 1"`
+	Version   int    `json:"version" doc:"WebSocket application message version, always 2"`
 	Type      string `json:"type" doc:"Message type; pairing_removed"`
 	SenderID  string `json:"senderId" doc:"Sender whose association was removed"`
 	PairingID string `json:"pairingId" doc:"Pairing ID of the removed association"`
@@ -126,7 +126,7 @@ type PairingRemoved struct {
 // after this control. It carries no credential, and every Pairing that
 // forwarded to this Receiver is already gone when it is sent.
 type DeviceRevoked struct {
-	Version    int    `json:"version" doc:"Application message version; always 1"`
+	Version    int    `json:"version" doc:"WebSocket application message version, always 2"`
 	Type       string `json:"type" doc:"Message type; device_revoked"`
 	ReceiverID string `json:"receiverId" doc:"Receiver whose registration security revocation closed"`
 }
@@ -136,7 +136,7 @@ type DeviceRevoked struct {
 // is the authenticated connection, the Sender ID and the Message ID; the
 // ciphertext is the Sender's bytes, unchanged and never inspected.
 type Delivery struct {
-	Version       int    `json:"version" doc:"Application message version; always 1"`
+	Version       int    `json:"version" doc:"WebSocket application message version, always 2"`
 	Type          string `json:"type" doc:"Message type; delivery"`
 	SenderID      string `json:"senderId" doc:"Sender this Message came from"`
 	ReceiverID    string `json:"receiverId" doc:"Receiver this delivery is addressed to"`
@@ -152,7 +152,7 @@ type Delivery struct {
 // the Sender and Message IDs add the rest of the correlation. A Receipt that
 // arrives late or twice never changes a terminal Delivery result.
 type Receipt struct {
-	Version   int    `json:"version" doc:"Application message version; always 1"`
+	Version   int    `json:"version" doc:"WebSocket application message version, always 2"`
 	Type      string `json:"type" doc:"Message type; receipt"`
 	SenderID  string `json:"senderId" doc:"Sender the acknowledged Message came from"`
 	MessageID string `json:"messageId" doc:"Message ID the Receiver acknowledges arrival of"`
@@ -161,7 +161,7 @@ type Receipt struct {
 // WSSError is a recoverable application error. The connection stays open
 // after it, and the shared BusinessError carries the stable code.
 type WSSError struct {
-	Version   int           `json:"version" doc:"Application message version; always 1"`
+	Version   int           `json:"version" doc:"WebSocket application message version, always 2"`
 	Type      string        `json:"type" doc:"Message type; error"`
 	RequestID string        `json:"requestId" doc:"Correlation identifier of the operation; every recoverable failure states one"`
 	SessionID string        `json:"sessionId,omitempty" doc:"Pairing Session when it is readable"`

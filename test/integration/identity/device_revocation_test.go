@@ -334,7 +334,7 @@ func TestRevokedSenderCannotActOnItsOwnRegistration(t *testing.T) {
 				body   string
 				bearer string
 			}{
-				{http.MethodGet, "/v1/self/receivers", "", token},
+				{http.MethodGet, "/v2/self/receivers", "", token},
 				{http.MethodGet, "/v2/self/senders", "", token},
 				{http.MethodPost, "/v1/messages", `{"messageId":"revoked-message","items":[]}`, token},
 				{http.MethodGet, "/v1/messages/revoked-message", "", token},

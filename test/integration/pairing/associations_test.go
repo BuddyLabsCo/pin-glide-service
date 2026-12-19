@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
 
@@ -27,7 +29,7 @@ type associationView struct {
 func (e *environment) listOwnReceivers(t *testing.T, credential string) (int, []associationView, []byte) {
 	t.Helper()
 
-	status, payload := e.request(t, http.MethodGet, "/v1/self/receivers", "", credential)
+	status, payload := e.request(t, http.MethodGet, "/v2/self/receivers", "", credential)
 	if status != http.StatusOK {
 		return status, nil, payload
 	}
@@ -45,7 +47,7 @@ func (e *environment) listOwnReceivers(t *testing.T, credential string) (int, []
 func (e *environment) renameOwnPairing(t *testing.T, pairingID, alias, credential string) (int, associationView, []byte) {
 	t.Helper()
 
-	status, payload := e.request(t, http.MethodPatch, "/v1/self/pairings/"+pairingID,
+	status, payload := e.request(t, http.MethodPatch, "/v2/self/pairings/"+pairingID,
 		fmt.Sprintf(`{"alias":%q}`, alias), credential)
 	if status != http.StatusOK {
 		return status, associationView{}, payload
@@ -61,7 +63,7 @@ func (e *environment) renameOwnPairing(t *testing.T, pairingID, alias, credentia
 func (e *environment) removeOwnPairing(t *testing.T, pairingID, credential string) (int, []byte) {
 	t.Helper()
 
-	return e.request(t, http.MethodDelete, "/v1/self/pairings/"+pairingID, "", credential)
+	return e.request(t, http.MethodDelete, "/v2/self/pairings/"+pairingID, "", credential)
 }
 
 // A Sender manages only its own associations: the list states its own aliases
@@ -72,9 +74,11 @@ func (e *environment) removeOwnPairing(t *testing.T, pairingID, credential strin
 // authority, and every association the caller does not own, authorizes nothing.
 func TestOwnAssociationListRenameAndRemovalRespectScope(t *testing.T) {
 	environment := start(t)
-	first := environment.sender(t, "code-assoc-first", "openid-assoc")
-	second := environment.sender(t, "code-assoc-second", "openid-assoc")
-	foreign := environment.sender(t, "code-assoc-foreign", "openid-assoc-foreign")
+	var first, second, foreign bundle
+	account := identity.Identity{OpenID: "association-owner"}
+	harness.SignIn(t, environment.service, environment.casdoor, account, nil, &first)
+	harness.SignIn(t, environment.service, environment.casdoor, account, nil, &second)
+	harness.SignIn(t, environment.service, environment.casdoor, identity.Identity{OpenID: "association-foreign"}, nil, &foreign)
 
 	held, issued := environment.paired(t, first, "Phone")
 	delivery := receiverConnected(t, environment, issued.ReceiverToken)
@@ -135,12 +139,12 @@ func TestOwnAssociationListRenameAndRemovalRespectScope(t *testing.T) {
 		{name: "receiver credential", credential: issued.ReceiverToken, code: "credential_invalid"},
 		{name: "restricted pairing credential", credential: token, code: "credential_invalid"},
 	} {
-		if status, payload := environment.request(t, http.MethodGet, "/v1/self/receivers", "", refused.credential); status != http.StatusUnauthorized {
+		if status, payload := environment.request(t, http.MethodGet, "/v2/self/receivers", "", refused.credential); status != http.StatusUnauthorized {
 			t.Errorf("%s list status = %d, want 401: %s", refused.name, status, payload)
 		} else if code := decodeProblem(t, payload).Code; code != refused.code {
 			t.Errorf("%s list code = %q, want %q", refused.name, code, refused.code)
 		}
-		if status, payload := environment.request(t, http.MethodPatch, "/v1/self/pairings/"+held.PairingID,
+		if status, payload := environment.request(t, http.MethodPatch, "/v2/self/pairings/"+held.PairingID,
 			`{"alias":"Taken"}`, refused.credential); status != http.StatusUnauthorized {
 			t.Errorf("%s rename status = %d, want 401: %s", refused.name, status, payload)
 		}
@@ -177,7 +181,7 @@ func TestOwnAssociationListRenameAndRemovalRespectScope(t *testing.T) {
 		{name: "another Account's request", pairingID: held.PairingID, credential: foreign.UserSession.Token},
 		{name: "an unknown Pairing", pairingID: "pairing-that-was-never-issued", credential: first.UserSession.Token},
 	} {
-		status, payload := environment.request(t, http.MethodPatch, "/v1/self/pairings/"+refused.pairingID,
+		status, payload := environment.request(t, http.MethodPatch, "/v2/self/pairings/"+refused.pairingID,
 			`{"alias":"Taken"}`, refused.credential)
 		if status != http.StatusNotFound {
 			t.Errorf("rename of %s = %d, want 404: %s", refused.name, status, payload)
@@ -193,7 +197,7 @@ func TestOwnAssociationListRenameAndRemovalRespectScope(t *testing.T) {
 
 	// A body without the alias field is not a rename: the published operation
 	// requires it, and an empty one clears the Sender's own label.
-	if status, payload := environment.request(t, http.MethodPatch, "/v1/self/pairings/"+held.PairingID, `{}`, first.UserSession.Token); status != http.StatusUnprocessableEntity {
+	if status, payload := environment.request(t, http.MethodPatch, "/v2/self/pairings/"+held.PairingID, `{}`, first.UserSession.Token); status != http.StatusUnprocessableEntity {
 		t.Errorf("rename without an alias = %d, want 422: %s", status, payload)
 	}
 	if _, cleared, payload := environment.renameOwnPairing(t, held.PairingID, "", first.UserSession.Token); cleared.Alias != "" {
@@ -235,8 +239,9 @@ func TestOwnAssociationListRenameAndRemovalRespectScope(t *testing.T) {
 	if stored := environment.associationOf(t, attached.PairingID); stored.state != "active" {
 		t.Errorf("the other Sender's association = %q, want active", stored.state)
 	}
-	if status, kept, payload := environment.listOwnReceivers(t, second.UserSession.Token); status != http.StatusOK || len(kept) != 1 || kept[0].PairingID != attached.PairingID {
-		t.Errorf("the other Sender's list = %d %+v, want its association kept: %s", status, kept, payload)
+	if status, kept, payload := environment.listOwnReceivers(t, second.UserSession.Token); status != http.StatusOK ||
+		len(kept) != 1 || kept[0].PairingID != attached.PairingID || kept[0].Presence != "online" {
+		t.Errorf("the other Sender's list = %d %+v, want its association still online: %s", status, kept, payload)
 	}
 	if state := environment.sessionState(t, replacing.SessionID); state != "awaiting_confirmation" {
 		t.Errorf("the other Sender's session state = %q after the removal, want awaiting_confirmation", state)
@@ -263,7 +268,7 @@ func assertPairingRemoved(t *testing.T, delivery *websocket.Conn, senderID, pair
 		PairingID string `json:"pairingId"`
 	}
 	readFrame(t, delivery, &control)
-	if control.Type != "pairing_removed" || control.Version != 1 ||
+	if control.Type != "pairing_removed" || control.Version != 2 ||
 		control.SenderID != senderID || control.PairingID != pairingID {
 		t.Errorf("control frame = %+v, want pairing_removed of %q by %q", control, pairingID, senderID)
 	}

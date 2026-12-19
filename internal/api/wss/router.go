@@ -61,7 +61,7 @@ func Register(mux *http.ServeMux, router Router) {
 		receiver.SetDiagnostics(router.Diagnostics)
 	}
 	if router.Pairing != nil {
-		mux.HandleFunc("GET /v1/pairing-sessions/{id}/events", func(writer http.ResponseWriter, request *http.Request) {
+		mux.HandleFunc("GET /v2/pairing-sessions/{id}/events", func(writer http.ResponseWriter, request *http.Request) {
 			sessionID := request.PathValue("id")
 			err := router.Pairing.Serve(writer, request, sessionID, router.release(request.Context()))
 			if err != nil {
@@ -71,7 +71,7 @@ func Register(mux *http.ServeMux, router Router) {
 		})
 	}
 	if router.Receiver != nil {
-		mux.HandleFunc("GET /v1/receiver/events", func(writer http.ResponseWriter, request *http.Request) {
+		mux.HandleFunc("GET /v2/receiver/events", func(writer http.ResponseWriter, request *http.Request) {
 			err := router.Receiver.Serve(writer, request, router.release(request.Context()))
 			if err != nil {
 				router.reject(writer, request, "receiver subscription rejected", err)
