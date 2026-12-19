@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { retention } from '../environment/database.mjs';
+import { retentionFor } from '../environment/database.mjs';
 import {
   cleanupCallSQL,
   renderConfigurationDeleteProbeSQL,
@@ -61,7 +61,7 @@ export function assertDurableBaseline(state) {
     || state.durable.receiverCredential !== 1
     || state.durable.pairing !== 1
     || state.durable.model !== 1
-    || state.durable.retentionPolicies !== retention.size
+    || state.durable.retentionPolicies !== retentionFor(state.durable.hasAuthContexts).size
     || state.durable.retentionJob !== 1
   ) {
     throw new Error('The run-owned durable authority or configuration is incomplete');

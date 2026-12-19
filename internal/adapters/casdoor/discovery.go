@@ -1,0 +1,105 @@
+// Package casdoor checks the public Casdoor metadata used to start Sender login.
+package casdoor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/go-jose/go-jose/v4"
+)
+
+const applicationPath = "/.well-known/pin-glide/"
+
+type Discovery struct {
+	issuer       string
+	organization string
+	clientID     string
+	client       http.Client
+}
+
+// NewDiscovery configures the public login metadata without contacting Casdoor.
+func NewDiscovery(issuer, organization, clientID string, client *http.Client) *Discovery {
+	discovery := &Discovery{issuer: issuer, organization: organization, clientID: clientID}
+	if client != nil {
+		discovery.client.Transport = client.Transport
+	}
+	discovery.client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return discovery
+}
+
+// LoginConfiguration checks the application metadata and its signing-key source
+// within one deadline. Errors contain no upstream payloads or URLs.
+func (d *Discovery) LoginConfiguration(ctx context.Context) (identity.LoginConfiguration, error) {
+	issuer, err := httpsURL(d.issuer)
+	if err != nil || issuer.RawQuery != "" || issuer.ForceQuery || d.organization == "" || d.clientID == "" {
+		return identity.LoginConfiguration{}, errors.New("invalid or missing Casdoor login configuration")
+	}
+	origin := (&url.URL{Scheme: issuer.Scheme, Host: issuer.Host}).String()
+	discoveryURL := origin + applicationPath + "openid-configuration"
+
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	var metadata struct {
+		Issuer                string   `json:"issuer"`
+		AuthorizationEndpoint string   `json:"authorization_endpoint"`
+		TokenEndpoint         string   `json:"token_endpoint"`
+		JWKSURI               string   `json:"jwks_uri"`
+		ChallengeMethods      []string `json:"code_challenge_methods_supported"`
+	}
+	if !d.readJSON(ctx, discoveryURL, &metadata) {
+		return identity.LoginConfiguration{}, errors.New("could not read Casdoor discovery")
+	}
+	_, authorizationErr := httpsURL(metadata.AuthorizationEndpoint)
+	_, tokenErr := httpsURL(metadata.TokenEndpoint)
+	if metadata.Issuer != d.issuer || metadata.JWKSURI != origin+applicationPath+"jwks" ||
+		authorizationErr != nil || tokenErr != nil || !slices.Contains(metadata.ChallengeMethods, "S256") {
+		return identity.LoginConfiguration{}, errors.New("unexpected Casdoor discovery metadata")
+	}
+
+	var keys jose.JSONWebKeySet
+	if !d.readJSON(ctx, metadata.JWKSURI, &keys) {
+		return identity.LoginConfiguration{}, errors.New("could not read Casdoor signing keys")
+	}
+	for _, key := range keys.Keys {
+		if key.IsPublic() && key.Valid() && (key.Use == "" || key.Use == "sig") {
+			return identity.LoginConfiguration{Issuer: d.issuer, ClientID: d.clientID, DiscoveryURL: discoveryURL}, nil
+		}
+	}
+	return identity.LoginConfiguration{}, errors.New("no public signing key in Casdoor JWKS")
+}
+
+func httpsURL(value string) (*url.URL, error) {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return nil, errors.New("invalid HTTPS URL")
+	}
+	return u, nil
+}
+
+func (d *Discovery) readJSON(ctx context.Context, endpoint string, target any) bool {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false
+	}
+	response, err := d.client.Do(request)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return false
+	}
+	const maxMetadataBytes = 1 << 20
+	contents, err := io.ReadAll(io.LimitReader(response.Body, maxMetadataBytes+1))
+	return err == nil && len(contents) <= maxMetadataBytes && json.Unmarshal(contents, target) == nil
+}

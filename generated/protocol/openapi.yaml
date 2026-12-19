@@ -223,6 +223,38 @@ components:
         - receiverId
         - receiverToken
       type: object
+    LoginChallenge:
+      additionalProperties: false
+      properties:
+        clientId:
+          description: Shared public client ID for the pin-glide Application
+          type: string
+        contextId:
+          description: Opaque identifier of the login context
+          type: string
+        discoveryUrl:
+          description: Casdoor Application OIDC discovery URL
+          format: uri
+          type: string
+        expiresAt:
+          description: Five-minute deadline for the context
+          format: date-time
+          type: string
+        issuer:
+          description: Expected OIDC issuer
+          format: uri
+          type: string
+        nonce:
+          description: Nonce to send in the OIDC authorization request
+          type: string
+      required:
+        - contextId
+        - nonce
+        - expiresAt
+        - issuer
+        - clientId
+        - discoveryUrl
+      type: object
     LogoutRequest:
       additionalProperties: false
       properties:
@@ -1954,6 +1986,33 @@ paths:
       security:
         - bearerAuth: []
       summary: List the Account's unrevoked Sender registrations
+      tags:
+        - identity
+  /v2/auth/login/init:
+    post:
+      description: Issues a single-use, five-minute login context and the public OIDC configuration. Sender checks discovery, uses state and S256 PKCE in the browser, validates its callback and exchanges the code without a client secret. The response is never cacheable. Unavailable Casdoor metadata, signing keys or storage report 503 service_unavailable.
+      operationId: PostAuthLoginInit
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginChallenge"
+          description: OK
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security: []
+      summary: Start Sender browser sign-in
       tags:
         - identity
 servers:

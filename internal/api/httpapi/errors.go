@@ -312,6 +312,7 @@ var businessOutcomes = []struct {
 	{identity.ErrAttemptUnsupported, protocol.ValidationFailed},
 	{identity.ErrDeviceNameInvalid, protocol.ValidationFailed},
 	{identity.ErrStorageUnavailable, protocol.ServiceUnavailable},
+	{identity.ErrLoginIntegrationUnavailable, protocol.ServiceUnavailable},
 	{model.ErrConfigurationUnavailable, protocol.ModelConfigurationUnavailable},
 	{model.ErrProvider, protocol.ModelProviderError},
 	{model.ErrStorageUnavailable, protocol.ServiceUnavailable},

@@ -186,6 +186,7 @@ SELECT json_build_object(
       SELECT count(*) FROM pin_glide.model_configurations
       WHERE id = 'default' AND enabled
     ),
+    'hasAuthContexts', to_regclass('pin_glide.identity_auth_contexts') IS NOT NULL,
     'retentionPolicies', (SELECT count(*) FROM pin_glide.retention_policies),
     'releaseDataScripts', (SELECT count(*) FROM release.release_data_scripts),
     'releaseDeployHistory', (SELECT count(*) FROM release.release_deploy_history),

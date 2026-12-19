@@ -103,11 +103,11 @@ func withAdmission(next http.Handler, admission *Admission) http.Handler {
 	})
 }
 
-// withNoStore keeps credential-bearing responses of the v1 surface out of
+// withNoStore keeps credential-bearing responses of the API out of
 // caches. A route that can prove a weaker policy can relax it later.
 func withNoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if strings.HasPrefix(request.URL.Path, "/v1/") {
+		if strings.HasPrefix(request.URL.Path, "/v1/") || strings.HasPrefix(request.URL.Path, "/v2/") {
 			writer.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(writer, request)

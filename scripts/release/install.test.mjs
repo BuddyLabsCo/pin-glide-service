@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +94,33 @@ test('prep preserves the full environment, compares numeric versions, and never 
   assert.equal(f.read('.env.bak'), original);
   assert.equal(f.files().includes('hacked'), false);
   assert.ok(f.calls().every(call => call.release === null));
+});
+
+test('Casdoor secret rotation is independent of installer backups and environment restore', t => {
+  const f = installation(t);
+  const application = join(f.root, 'application.secret');
+  const webhook = join(f.root, 'webhook.secret');
+  writeFileSync(application, 'application-v1', { mode: 0o600 });
+  writeFileSync(webhook, 'webhook-v1', { mode: 0o600 });
+  appendFileSync(join(f.root, '.env'), `CASDOOR_CLIENT_SECRET_FILE=${application}\nCASDOOR_WEBHOOK_SECRET_FILE=${webhook}\n`);
+  const original = f.read('.env');
+  const args = ['--version', '1.10.0'];
+  const prep = f.run([...args, '--prep']);
+  assert.equal(prep.status, 0, prep.stderr);
+  const backup = f.run([...args, '--backup']);
+  assert.equal(backup.status, 0, backup.stderr);
+  assert.equal(f.read('.env.bak'), original);
+  assert.equal(f.read('backup-1.10.0.dump'), 'complete-original-database\n');
+
+  writeFileSync(application, 'application-v2');
+  assert.equal(f.read('webhook.secret'), 'webhook-v1');
+  writeFileSync(webhook, 'webhook-v2');
+  assert.equal(f.read('application.secret'), 'application-v2');
+  const cancel = f.run([...args, '--cancel']);
+  assert.equal(cancel.status, 0, cancel.stderr);
+  assert.equal(f.read('.env'), original);
+  assert.equal(f.read('application.secret'), 'application-v2');
+  assert.equal(f.read('webhook.secret'), 'webhook-v2');
 });
 
 test('ordinary start accepts preparing or failed migration attempts and archives only successful starts', t => {

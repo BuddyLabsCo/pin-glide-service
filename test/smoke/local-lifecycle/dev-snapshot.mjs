@@ -319,7 +319,8 @@ const [active, runs] = cron.stdout.trim().split('|').map(Number);
 if (cron.status !== 0 || !(active > 0 && runs === 0)) process.exit(97);
 if (process.env.PIN_GLIDE_WECHAT_APP_ID || process.env.PIN_GLIDE_WECHAT_APP_SECRET ||
     process.env.PIN_GLIDE_QQ_APP_ID || process.env.PIN_GLIDE_QQ_APP_KEY ||
-    process.env.PIN_GLIDE_BAILIAN_API_KEY) process.exit(98);
+    process.env.PIN_GLIDE_BAILIAN_API_KEY || process.env.PIN_GLIDE_CASDOOR_ISSUER ||
+    process.env.PIN_GLIDE_CASDOOR_ORGANIZATION || process.env.PIN_GLIDE_CASDOOR_CLIENT_ID) process.exit(98);
 console.log('MASKED_APP_START');
 console.log('APP_READY');
 setInterval(() => {}, 1000);`;
@@ -336,6 +337,9 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
     PIN_GLIDE_QQ_APP_ID: 'deployed-qq-app',
     PIN_GLIDE_QQ_APP_KEY: 'deployed-qq-key',
     PIN_GLIDE_BAILIAN_API_KEY: 'deployed-bailian-key',
+    PIN_GLIDE_CASDOOR_ISSUER: 'https://deployed.example.test',
+    PIN_GLIDE_CASDOOR_ORGANIZATION: 'deployed-organization',
+    PIN_GLIDE_CASDOOR_CLIENT_ID: 'deployed-client',
   };
   let active;
   let imageBuilt = false;
@@ -368,6 +372,8 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
     VALUES ('pairing-local', 'sender-local', 'receiver-local', 'local alias', 'active', now());
     INSERT INTO pin_glide.delivery_deliveries (id, sender_id, message_id, receiver_id, pairing_id)
     VALUES ('delivery-local', 'sender-local', 'message-local', 'receiver-local', 'pairing-local');
+    INSERT INTO pin_glide.identity_auth_contexts (id, nonce_digest, purpose, expires_at)
+    VALUES ('context-local', 'snapshot-nonce-digest', 'login', now() + interval '1 hour');
     CREATE SCHEMA fixture;
     CREATE TABLE fixture.cron_calls (called_at timestamptz NOT NULL DEFAULT now());
     SELECT cron.schedule('pin_glide_dev_canary', '1 second', 'INSERT INTO fixture.cron_calls DEFAULT VALUES');
@@ -403,7 +409,9 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
   const rawData = dumpRun('--data-only', '--file=-');
   assert.match(rawData, /newer-workspace/, 'Snapshot data was masked at the producer');
   assert.match(rawData, /pin_glide_dev_canary/, 'Snapshot did not retain the active cron fixture');
-  fs.copyFileSync(path.join(root, 'dev/anon/model_configurations.sql'), path.join(f.dir, 'dev/anon/model_configurations.sql'));
+  for (const name of ['model_configurations.sql', 'identity_auth_contexts.sql']) {
+    fs.copyFileSync(path.join(root, 'dev/anon', name), path.join(f.dir, 'dev/anon', name));
+  }
   active = live(f, 'dev', { PIN_GLIDE_SNAPSHOT_PATH: snapshots, ...providerSentinels });
   await active.ready;
   assert.equal(sql("SELECT enabled::text || '|' || workspace_id || '|' || model FROM pin_glide.model_configurations WHERE id = 'default'"),
@@ -411,6 +419,8 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
   assert.equal(sql("SELECT alias || '|' || state FROM pin_glide.pairing_pairings WHERE id = 'pairing-local'"),
     'local alias|active');
   assert.equal(sql("SELECT count(*) FROM pin_glide.delivery_deliveries WHERE id = 'delivery-local'"), '1');
+  assert.equal(sql("SELECT nonce_digest || '|' || (expires_at < now())::text FROM pin_glide.identity_auth_contexts WHERE id = 'context-local'"),
+    'masked|true');
   assert.equal(sql("SELECT extversion FROM pg_extension WHERE extname = 'anon'"), '3.2.3');
   assert.equal(sql("SELECT extversion FROM pg_extension WHERE extname = 'pg_cron'"), '1.6');
   assert(Number(sql("SELECT count(*) FROM cron.job WHERE active")) > 0);

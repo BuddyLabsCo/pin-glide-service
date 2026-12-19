@@ -38,7 +38,9 @@ test('database facts require the selected release, approved model, complete ledg
       model: 'qwen3.7-flash',
       enabled: true,
     },
+    hasAuthContexts: true,
     retention: [
+      { schema: 'pin_glide', table: 'identity_auth_contexts', days: 7, column: 'expires_at' },
       { schema: 'pin_glide', table: 'delivery_deliveries', days: 7, column: 'created_at' },
       { schema: 'pin_glide', table: 'identity_credentials', days: 7, column: 'expires_at' },
       { schema: 'pin_glide', table: 'identity_refresh_operations', days: 7, column: 'expires_at' },

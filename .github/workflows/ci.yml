@@ -119,6 +119,9 @@ jobs:
       - name: Run tests
         run: make test
 
+      - name: Test Casdoor integration against disposable PostgreSQL
+        run: go test -tags=integration ./test/integration/casdoor
+
   build:
     name: Build and upload evidence
     runs-on: ubuntu-latest

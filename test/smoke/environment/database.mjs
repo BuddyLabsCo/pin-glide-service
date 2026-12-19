@@ -8,6 +8,11 @@ export const retention = new Map([
   ['cron/job_run_details', { days: 30, column: 'end_time' }],
 ]);
 
+export function retentionFor(hasAuthContexts) {
+  if (!hasAuthContexts) return retention;
+  return new Map([...retention, ['pin_glide/identity_auth_contexts', { days: 7, column: 'expires_at' }]]);
+}
+
 export const cronCommand = 'SELECT pin_glide.pin_glide_fn_cleanup_expired_rows(now())';
 export const retentionJobName = 'pin-glide-retention-cleanup';
 export const cronTimezones = new Set(['GMT', 'UTC', 'Etc/UTC']);
@@ -56,8 +61,9 @@ export function validateConfiguration(facts, model, { cronActive = true } = {}) 
   }
 
   const policies = uniqueMap(facts.retention || [], row => `${row.schema}/${row.table}`, 'retention policy');
-  if (policies.size !== retention.size) throw new Error('Retention policies are incomplete or unapproved');
-  for (const [identity, expected] of retention) {
+  const expectedPolicies = retentionFor(facts.hasAuthContexts);
+  if (policies.size !== expectedPolicies.size) throw new Error('Retention policies are incomplete or unapproved');
+  for (const [identity, expected] of expectedPolicies) {
     const policy = policies.get(identity);
     if (!policy || policy.days !== expected.days || policy.column !== expected.column) {
       throw new Error(`Retention policy ${identity} does not match the adopted tier`);

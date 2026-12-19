@@ -32,6 +32,7 @@ type Dependencies struct {
 	// IdentityProviders verify fresh identity proofs. WeChat and QQ adapters
 	// satisfy this boundary and tests substitute fakes by provider.
 	IdentityProviders []identity.Provider
+	LoginDiscovery    identity.LoginDiscovery
 	// Bailian mints temporary provider credentials; the HTTP adapter satisfies
 	// it and tests substitute a fake at this external boundary.
 	Bailian model.Provider
@@ -94,14 +95,15 @@ func Serve(ctx context.Context, listener net.Listener, dependencies Dependencies
 		Diagnostics: dependencies.Diagnostics,
 	})
 	handler, admission := httpapi.New(mux, httpapi.Dependencies{
-		Database:    dependencies.Database,
-		Logger:      dependencies.Logger,
-		Identity:    identityService,
-		Model:       modelService,
-		Pairing:     pairingService,
-		Delivery:    deliveryService,
-		Presence:    presence,
-		Diagnostics: dependencies.Diagnostics,
+		Database:       dependencies.Database,
+		Logger:         dependencies.Logger,
+		Identity:       identityService,
+		LoginDiscovery: dependencies.LoginDiscovery,
+		Model:          modelService,
+		Pairing:        pairingService,
+		Delivery:       deliveryService,
+		Presence:       presence,
+		Diagnostics:    dependencies.Diagnostics,
 	})
 	httpServer := &http.Server{
 		Handler:           handler,

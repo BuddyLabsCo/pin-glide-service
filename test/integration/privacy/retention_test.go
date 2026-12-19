@@ -34,6 +34,7 @@ func (p policy) target() string { return p.schema + "." + p.table }
 // that operation consumed.
 var retainedTargets = []policy{
 	{"pin_glide", "delivery_deliveries", 7, "created_at"},
+	{"pin_glide", "identity_auth_contexts", 7, "expires_at"},
 	{"pin_glide", "identity_credentials", 7, "expires_at"},
 	{"pin_glide", "identity_refresh_operations", 7, "expires_at"},
 	{"pin_glide", "pairing_sessions", 7, "expires_at"},
@@ -133,6 +134,11 @@ VALUES ('delivery-old', $1, 'message-old', $2, $3, 'offline', $4, $4),
        ('delivery-fresh', $1, 'message-fresh', $2, $3, 'offline', $5, $5)`,
 		senderID, receiverID, pairingID, now.AddDate(0, 0, -8), now.AddDate(0, 0, -6))
 	environment.exec(t, `
+INSERT INTO pin_glide.identity_auth_contexts (id, nonce_digest, purpose, expires_at)
+VALUES ('context-old', 'nonce-digest-old', 'login', $1),
+       ('context-fresh', 'nonce-digest-fresh', 'login', $2)`,
+		now.AddDate(0, 0, -8), now.AddDate(0, 0, -6))
+	environment.exec(t, `
 INSERT INTO pin_glide.identity_credentials
     (sender_id, family_id, scope, token_digest, issued_at, expires_at)
 VALUES ($1, 'family-policy', 'refresh', 'digest-old', $2, $2),
@@ -184,6 +190,8 @@ VALUES (1, current_database(), current_user, 'retention-probe-old', 'succeeded',
 		    WHERE status = 'offline' AND created_at < now() - interval '7 days'`,
 		"credential": `SELECT count(*) FROM pin_glide.identity_credentials
 		    WHERE token_digest = 'digest-old'`,
+		"auth context": `SELECT count(*) FROM pin_glide.identity_auth_contexts
+		    WHERE id = 'context-old'`,
 		"refresh operation": `SELECT count(*) FROM pin_glide.identity_refresh_operations
 		    WHERE operation_id = 'operation-old'`,
 		"Pairing Session": `SELECT count(*) FROM pin_glide.pairing_sessions
@@ -204,6 +212,8 @@ VALUES (1, current_database(), current_user, 'retention-probe-old', 'succeeded',
 		    WHERE id = 'delivery-fresh'`,
 		"credential": `SELECT count(*) FROM pin_glide.identity_credentials
 		    WHERE token_digest = 'digest-fresh'`,
+		"auth context": `SELECT count(*) FROM pin_glide.identity_auth_contexts
+		    WHERE id = 'context-fresh'`,
 		"refresh operation": `SELECT count(*) FROM pin_glide.identity_refresh_operations
 		    WHERE operation_id = 'operation-fresh'`,
 		"Pairing Session": `SELECT count(*) FROM pin_glide.pairing_sessions

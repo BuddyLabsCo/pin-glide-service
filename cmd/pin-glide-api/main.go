@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/bailian"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/casdoor"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/qq"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/adapters/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
@@ -87,7 +88,8 @@ func run(exportOpenAPI, exportAsyncAPI bool) error {
 			wechat.New(configuration.WeChatAppID, configuration.WeChatAppSecret),
 			qq.New(configuration.QQAppID, configuration.QQAppKey),
 		},
-		Bailian:     bailian.New(configuration.BailianAPIKey),
-		Diagnostics: diagnostics,
+		LoginDiscovery: casdoor.NewDiscovery(configuration.CasdoorIssuer, configuration.CasdoorOrganization, configuration.CasdoorClientID, nil),
+		Bailian:        bailian.New(configuration.BailianAPIKey),
+		Diagnostics:    diagnostics,
 	})
 }

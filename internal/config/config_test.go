@@ -72,14 +72,17 @@ func TestLoadAllowsProductionWithoutIdentityProviders(t *testing.T) {
 
 func TestLoadKeepsExplicitValues(t *testing.T) {
 	values := map[string]string{
-		"PIN_GLIDE_ENV":               " production ",
-		"PIN_GLIDE_API_ADDRESS":       " 127.0.0.1:9090 ",
-		"PIN_GLIDE_DATABASE_URL":      "postgres://example@db.internal:5432/pin_glide",
-		"PIN_GLIDE_WECHAT_APP_ID":     " wx-app ",
-		"PIN_GLIDE_WECHAT_APP_SECRET": " wx-secret ",
-		"PIN_GLIDE_QQ_APP_ID":         " qq-app ",
-		"PIN_GLIDE_QQ_APP_KEY":        " qq-key ",
-		"PIN_GLIDE_BAILIAN_API_KEY":   " sk-parent ",
+		"PIN_GLIDE_ENV":                  " production ",
+		"PIN_GLIDE_API_ADDRESS":          " 127.0.0.1:9090 ",
+		"PIN_GLIDE_DATABASE_URL":         "postgres://example@db.internal:5432/pin_glide",
+		"PIN_GLIDE_WECHAT_APP_ID":        " wx-app ",
+		"PIN_GLIDE_WECHAT_APP_SECRET":    " wx-secret ",
+		"PIN_GLIDE_QQ_APP_ID":            " qq-app ",
+		"PIN_GLIDE_QQ_APP_KEY":           " qq-key ",
+		"PIN_GLIDE_CASDOOR_ISSUER":       " https://id.example.test ",
+		"PIN_GLIDE_CASDOOR_ORGANIZATION": " buddylabs ",
+		"PIN_GLIDE_CASDOOR_CLIENT_ID":    " shared-test-client ",
+		"PIN_GLIDE_BAILIAN_API_KEY":      " sk-parent ",
 	}
 	loaded, err := config.Load(func(name string) string { return values[name] })
 	if err != nil {
@@ -100,6 +103,10 @@ func TestLoadKeepsExplicitValues(t *testing.T) {
 	}
 	if loaded.QQAppID != "qq-app" || loaded.QQAppKey != "qq-key" {
 		t.Errorf("qq credentials = %q/%q, want the configured values", loaded.QQAppID, loaded.QQAppKey)
+	}
+	if loaded.CasdoorIssuer != "https://id.example.test" || loaded.CasdoorOrganization != "buddylabs" ||
+		loaded.CasdoorClientID != "shared-test-client" {
+		t.Error("Casdoor public configuration differs from the configured values")
 	}
 	if loaded.BailianAPIKey != "sk-parent" {
 		t.Errorf("bailian API key = %q, want the configured value", loaded.BailianAPIKey)
