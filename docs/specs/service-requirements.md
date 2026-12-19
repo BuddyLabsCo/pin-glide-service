@@ -49,7 +49,7 @@ All service credentials are independent, unpredictable opaque tokens. Store only
 
 | Credential | Holder and authority | Lifetime |
 | --- | --- | --- |
-| User Session token M | One Sender; own Pairing/device management, account reads and model keys | 3 hours |
+| User Session token M | One Sender; own Pairing/device management and account reads | 3 hours |
 | Uploader token U | Same Sender; uploads and own result lookup | 3 hours |
 | Refresh token F | Renew that Sender's M and U bundle | Sliding 7 days |
 | Receiver token R | One Receiver; its delivery subscription/receipts and authenticated pairing-session creation | Until revocation |
@@ -229,7 +229,7 @@ An absent OTP is represented by null. Android still validates output fields, rej
 
 Persist non-secret enabled model configuration in PostgreSQL. Parent API key stays in protected server configuration, restricted to the selected model.
 
-U authorizes temporary-key requests. Return one consistent model/configuration snapshot with the temporary key and provider expiration; Android caches and invokes Bailian directly. Request TTL 600 seconds. Provider keys cannot be promised to revoke immediately with service credentials; stop new issuance after invalidation. Do not add another provider or inference in Go.
+The v1 temporary-key route refuses Sender credentials without contacting Bailian. [Paired Receiver authorization](https://github.com/BuddyLabsCo/pin-glide-service/issues/131) owns key issuance with current R and an authorized Pairing. Issuance requests a 600-second key and returns the provider's actual expiry with the matching configuration snapshot. Existing keys can remain valid until provider expiry.
 
 No Account allowlist, invitation or project usage/billing quota. Provider-enforced constraints still apply; cost and resource-abuse exposure remain with the operator.
 
@@ -255,7 +255,7 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | POST /v1/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
 | DELETE /v1/pairing-sessions/{id} | owning M or B | Cancel and release reservation |
 | POST /v1/pairing-sessions/{id}/receiver-token | B, new_receiver or recover_receiver only | Redeem current issuance grant, operation/attempt protected; add_sender is forbidden |
-| POST /v1/model/credentials | M | Temporary provider key plus configuration |
+| POST /v1/model/credentials | Issuance deferred to paired Receiver authorization | Reject Sender credentials |
 | POST /v1/messages | U | Per-Receiver synchronous 207 results |
 | GET /v1/messages/{messageId} | U | Own metadata only, if retained; no ciphertext/history |
 | GET /health | none | Sanitized service/database health |
@@ -290,7 +290,7 @@ Common response objects:
 | POST /v1/pairing-sessions/{id}/complete | keyConfirmation: confirmed; recovery may instead report not_available; Windows recovery also reports retainedPairingIds | 200 PairingSessionView; derive the reporting side from M/B and apply mode-specific completion |
 | DELETE /v1/pairing-sessions/{id} | No body | 204 before activation; cancel unfinished work and release its reservation |
 | POST /v1/pairing-sessions/{id}/receiver-token | operationId, attempt (0 or 1) | 200 {receiverId, receiverToken}; long-lived R has no expiry field |
-| POST /v1/model/credentials | No body | 200 ModelCredential |
+| POST /v1/model/credentials | No body | Refuse key issuance |
 | POST /v1/messages | messageId and items as defined below | 207 with requestId and one terminal result per input index |
 | GET /v1/messages/{messageId} | No body | 200 {messageId, deliveries: DeliveryView[]} for the authenticated Sender's retained admitted Deliveries |
 | GET /health | No body | 200 {status: ok}; unavailable service/database returns sanitized 503 |

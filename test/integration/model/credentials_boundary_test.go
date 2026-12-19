@@ -21,9 +21,8 @@ import (
 // mix snapshots: both the provider call and the response carry the snapshot
 // read before the change.
 func TestModelCredentialsKeepOneSnapshotAcrossAConcurrentConfigurationChange(t *testing.T) {
-	environment := start(t)
+	environment := startIssuance(t, nil)
 	environment.configure(t, "llm-first", "qwen3.7-flash")
-	sender := environment.sender(t, "code-racing", "openid-racing", "")
 	environment.mint.Answer(model.Credential{
 		APIKey:    "st-first",
 		ExpiresAt: time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second),
@@ -36,7 +35,7 @@ func TestModelCredentialsKeepOneSnapshotAcrossAConcurrentConfigurationChange(t *
 	}
 	issued := make(chan outcome, 1)
 	go func() {
-		response, payload, err := environment.credentials(sender.UserSession.Token)
+		response, payload, err := environment.credentials(issuanceCredential)
 		if err != nil {
 			issued <- outcome{status: -1, payload: []byte(err.Error())}
 			return
@@ -75,18 +74,17 @@ func TestModelCredentialsKeepOneSnapshotAcrossAConcurrentConfigurationChange(t *
 // An absent or disabled configuration reports the configuration outcome
 // instead of calling the provider or reporting a provider failure.
 func TestModelCredentialsReportAnUnavailableConfiguration(t *testing.T) {
-	environment := start(t)
-	sender := environment.sender(t, "code-unconfigured", "openid-unconfigured", "")
+	environment := startIssuance(t, nil)
 	environment.mint.Answer(model.Credential{
 		APIKey:    "st-unused",
 		ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second),
 	})
 
-	environment.fails(t, sender.UserSession.Token, http.StatusServiceUnavailable, "model_configuration_unavailable")
+	environment.fails(t, issuanceCredential, http.StatusServiceUnavailable, "model_configuration_unavailable")
 
 	environment.configure(t, "llm-workspace", "qwen3.7-flash")
 	environment.disable(t)
-	environment.fails(t, sender.UserSession.Token, http.StatusServiceUnavailable, "model_configuration_unavailable")
+	environment.fails(t, issuanceCredential, http.StatusServiceUnavailable, "model_configuration_unavailable")
 
 	if requests := environment.mint.Requests(); len(requests) != 0 {
 		t.Errorf("the provider was called %d times without an enabled configuration", len(requests))
@@ -96,9 +94,8 @@ func TestModelCredentialsReportAnUnavailableConfiguration(t *testing.T) {
 // A provider that fails, times out or answers unusably reports the provider
 // outcome instead of an internal error, and the failure detail stays public.
 func TestModelCredentialsReportProviderFailuresAsProviderErrors(t *testing.T) {
-	environment := start(t)
+	environment := startIssuance(t, nil)
 	environment.configure(t, "llm-workspace", "qwen3.7-flash")
-	sender := environment.sender(t, "code-broken", "openid-broken", "")
 
 	for _, failure := range []struct {
 		name string
@@ -111,7 +108,7 @@ func TestModelCredentialsReportProviderFailuresAsProviderErrors(t *testing.T) {
 		t.Run(failure.name, func(t *testing.T) {
 			environment.mint.Fail(failure.err)
 
-			reported := environment.fails(t, sender.UserSession.Token, http.StatusBadGateway, "model_provider_error")
+			reported := environment.fails(t, issuanceCredential, http.StatusBadGateway, "model_provider_error")
 			if strings.Contains(reported.Detail, "HTTP 500") || strings.Contains(reported.Detail, "temporary key") {
 				t.Errorf("provider failure detail = %q, want the safe public detail", reported.Detail)
 			}
@@ -119,19 +116,18 @@ func TestModelCredentialsReportProviderFailuresAsProviderErrors(t *testing.T) {
 	}
 }
 
-// The issued key reaches only the Sender that asked for it: neither service
+// The issued key reaches only its authorized caller. Neither service
 // diagnostics nor the database carry the temporary credential.
 func TestModelCredentialsKeepTheIssuedKeyOutOfDiagnostics(t *testing.T) {
 	var diagnostics bytes.Buffer
-	environment := startLogging(t, observability.NewLogger(&diagnostics, "integration"))
+	environment := startIssuance(t, observability.NewLogger(&diagnostics, "integration"))
 	environment.configure(t, "llm-workspace", "qwen3.7-flash")
-	sender := environment.sender(t, "code-diagnostics", "openid-diagnostics", "")
 	environment.mint.Answer(model.Credential{
 		APIKey:    "st-diagnostics-key",
 		ExpiresAt: time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second),
 	})
 
-	response, payload, err := environment.credentials(sender.UserSession.Token)
+	response, payload, err := environment.credentials(issuanceCredential)
 	if err != nil {
 		t.Fatalf("model credentials: %v", err)
 	}
@@ -144,8 +140,8 @@ func TestModelCredentialsKeepTheIssuedKeyOutOfDiagnostics(t *testing.T) {
 		t.Fatal("the service wrote no diagnostics to inspect")
 	}
 	for name, secret := range map[string]string{
-		"issued provider key":   "st-diagnostics-key",
-		"management credential": sender.UserSession.Token,
+		"issued provider key":      "st-diagnostics-key",
+		"authorization credential": issuanceCredential,
 	} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("service diagnostics contain the %s", name)
@@ -153,10 +149,8 @@ func TestModelCredentialsKeepTheIssuedKeyOutOfDiagnostics(t *testing.T) {
 	}
 }
 
-// Only current management authority mints a key: a missing, wrongly scoped,
-// unknown, expired or invalidated credential reports its own outcome, and the
-// provider is never called for one.
-func TestModelCredentialsRequireCurrentManagementAuthority(t *testing.T) {
+// Sender credentials never reach the provider, and a closed registration keeps its specific error.
+func TestModelCredentialsRejectSenderAuthority(t *testing.T) {
 	environment := start(t)
 	environment.configure(t, "llm-workspace", "qwen3.7-flash")
 	environment.mint.Answer(model.Credential{
@@ -166,7 +160,9 @@ func TestModelCredentialsRequireCurrentManagementAuthority(t *testing.T) {
 	sender := environment.sender(t, "code-authority", "openid-authority", "")
 
 	environment.fails(t, "", http.StatusUnauthorized, "credential_missing")
+	environment.fails(t, sender.UserSession.Token, http.StatusUnauthorized, "credential_invalid")
 	environment.fails(t, sender.Uploader.Token, http.StatusUnauthorized, "credential_invalid")
+	environment.fails(t, sender.Refresh.Token, http.StatusUnauthorized, "credential_invalid")
 	environment.fails(t, "credential-that-was-never-issued", http.StatusUnauthorized, "credential_invalid")
 
 	// Access expiry is enforced metadata, not row deletion.
@@ -211,6 +207,6 @@ func TestModelCredentialsRequireCurrentManagementAuthority(t *testing.T) {
 	environment.fails(t, latest.UserSession.Token, http.StatusConflict, "device_registration_revoked")
 
 	if requests := environment.mint.Requests(); len(requests) != 0 {
-		t.Errorf("the provider was called %d times without current management authority", len(requests))
+		t.Errorf("the provider was called %d times for Sender credentials", len(requests))
 	}
 }

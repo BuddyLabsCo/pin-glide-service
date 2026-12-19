@@ -21,7 +21,7 @@ type IssuedCredential struct {
 type CredentialBundle struct {
 	AccountID   string           `json:"accountId" doc:"Internal Account identifier that owns this Sender"`
 	SenderID    string           `json:"senderId" doc:"Sender registration ID (deviceId); save it to restore this installation"`
-	UserSession IssuedCredential `json:"userSession" doc:"Management and model-credential access sent in the Authorization header, valid for three hours"`
+	UserSession IssuedCredential `json:"userSession" doc:"Management access sent in the Authorization header, valid for three hours"`
 	Uploader    IssuedCredential `json:"uploader" doc:"Message upload and result access sent in the Authorization header, valid for three hours"`
 	Refresh     IssuedCredential `json:"refresh" doc:"Renewal credential F sent in the refreshToken body field for refresh or ordinary logout; sliding seven-day lifetime"`
 }

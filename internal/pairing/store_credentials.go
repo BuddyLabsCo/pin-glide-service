@@ -70,6 +70,11 @@ WHERE receiver_id = $1
   AND state IN ('credential_ready', 'credential_issued')
 RETURNING id`
 
+func revokeReceiverCredentials(ctx context.Context, tx *sql.Tx, receiverID string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, revokeReceiverCredentialsSQL, receiverID, now)
+	return err
+}
+
 // lockReceiver serializes every generation decision of one Receiver.
 func lockReceiver(ctx context.Context, tx *sql.Tx, receiverID string) error {
 	_, err := tx.ExecContext(ctx, lockReceiverSQL, receiverID)
@@ -88,7 +93,7 @@ func issueReceiverCredential(ctx context.Context, tx *sql.Tx, receiverID string,
 		return "", 0, err
 	}
 	token := newValue()
-	if _, err := tx.ExecContext(ctx, revokeReceiverCredentialsSQL, receiverID, issuedAt); err != nil {
+	if err := revokeReceiverCredentials(ctx, tx, receiverID, issuedAt); err != nil {
 		return "", 0, err
 	}
 	_, err := table.IdentityReceiverCredentials.

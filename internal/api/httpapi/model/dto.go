@@ -12,12 +12,12 @@ import (
 const TagModel = "model"
 
 // inferencePath is the OpenAI-compatible path the adopted regional endpoint
-// serves, which the Sender posts its text-only extraction request to.
+// serves, which the client posts its text-only extraction request to.
 const inferencePath = "/compatible-mode/v1"
 
 // otpResponseFormat is the adopted strict extraction profile: exactly one
 // required nullable-string otp and no other property. A null otp means the
-// provider found none; the Sender still validates the field and rejects an
+// provider found none; the client still validates the field and rejects an
 // empty, invalid or not-in-the-SMS value before uploading anything.
 var otpResponseFormat = ModelResponseFormat{
 	Type: "json_schema",
@@ -35,29 +35,29 @@ var otpResponseFormat = ModelResponseFormat{
 
 // ModelCredential is the accepted POST /v1/model/credentials success payload:
 // one temporary provider credential and the configuration snapshot it was
-// issued for. The raw credential appears only here and only to the Sender that
+// issued for. The raw credential appears only here and only to the client that
 // holds upload authority.
 type ModelCredential struct {
-	Credential    ModelProviderKey   `json:"credential" doc:"Temporary provider credential the Sender calls Bailian with directly"`
+	Credential    ModelProviderKey   `json:"credential" doc:"Temporary provider credential the client calls Bailian with directly"`
 	Configuration ModelConfiguration `json:"configuration" doc:"The one configuration snapshot this credential belongs to"`
 }
 
 // ModelProviderKey is one temporary provider credential with the provider's
-// actual expiry, so the Sender caches it for exactly as long as the provider
+// actual expiry, so the client caches it for exactly as long as the provider
 // allows.
 type ModelProviderKey struct {
 	APIKey    string    `json:"apiKey" doc:"Raw temporary Bailian API key; send it only to the provider, never to this service"`
 	ExpiresAt time.Time `json:"expiresAt" doc:"When the provider itself expires this key, in RFC 3339 UTC"`
 }
 
-// ModelConfiguration is the non-secret configuration the Sender needs to call
+// ModelConfiguration is the non-secret configuration the client needs to call
 // the provider directly: which workspace serves it and which inference profile
 // to use.
 type ModelConfiguration struct {
 	Provider  string         `json:"provider" enum:"bailian" doc:"The only model provider the adopted profile permits"`
 	Region    string         `json:"region" enum:"cn-beijing" doc:"The adopted provider region; the service never switches it implicitly"`
-	BaseURL   string         `json:"baseUrl" doc:"Workspace-specific OpenAI-compatible base URL the Sender appends /chat/completions to"`
-	Inference ModelInference `json:"inference" doc:"Inference settings the Sender sends to the provider unchanged"`
+	BaseURL   string         `json:"baseUrl" doc:"Workspace-specific OpenAI-compatible base URL the client appends /chat/completions to"`
+	Inference ModelInference `json:"inference" doc:"Inference settings the client sends to the provider unchanged"`
 }
 
 // ModelInference is the adopted extraction profile: the model, thinking

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { SmokeBlocked } from './http.mjs';
+import { runProcess } from '../support/commands.mjs';
 import {
   excludedProviderTestReferences,
   runExcludedProviderEvidence,
@@ -21,15 +23,17 @@ test('excluded real-provider paths are reported only as deterministic evidence',
 
   const outcome = await runExcludedProviderEvidence({
     session,
-    root: '/repository',
-    run: async (command, args) => {
+    root: fileURLToPath(new URL('../../../', import.meta.url)),
+    run: async (command, args, options) => {
       calls.push({ command, args });
       if (command === 'docker') return { stdout: '29.0.0' };
-      const packagePath = args.at(-1);
+      const listing = await runProcess('go', [
+        'test', '-tags=integration', '-list', args.at(-2), args.at(-1),
+      ], options);
       return {
-        stdout: excludedProviderTestReferences
-          .filter(reference => reference.package === packagePath)
-          .map(reference => `--- PASS: ${reference.test} (0.00s)`)
+        stdout: listing.stdout.split('\n')
+          .filter(line => /^Test\w+$/.test(line))
+          .map(name => `--- PASS: ${name} (0.00s)`)
           .join('\n'),
       };
     },
@@ -54,7 +58,7 @@ test('excluded real-provider paths are reported only as deterministic evidence',
       observes,
     })),
   );
-  assert.equal(calls.filter(call => call.command === 'go').length, 2);
+  assert.equal(calls.filter(call => call.command === 'go').length, 3);
 });
 
 test('an unavailable deterministic prerequisite is blocked, not reported as a smoke pass', async () => {

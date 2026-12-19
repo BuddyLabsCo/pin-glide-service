@@ -85,9 +85,21 @@ func (s *PairingSocket) Serve(writer http.ResponseWriter, request *http.Request,
 
 	connection := NewConnection(socket, participant.Session.ID, participant.Side, s.logger)
 	connection.recorder = s.recorder
-	connection.Send(snapshot(participant.Session, now))
 	s.hub.Subscribe(connection)
 	defer s.hub.Unsubscribe(connection)
+
+	// A change that committed during the upgrade may have notified the Hub before we subscribed.
+	now = time.Now().UTC()
+	current, err := s.authenticate(request.Context(), sessionID, now)
+	if err != nil {
+		intent := closePolicy
+		if errors.Is(err, pairing.ErrStorageUnavailable) {
+			intent = closeInternal
+		}
+		connection.Close(intent)
+		return nil
+	}
+	connection.Send(snapshot(current.Session, now))
 
 	connection.Serve(request.Context(), func(frame []byte) error {
 		return s.relay(request.Context(), participant, frame)

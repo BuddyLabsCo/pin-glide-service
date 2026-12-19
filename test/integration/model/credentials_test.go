@@ -1,9 +1,7 @@
 //go:build integration
 
-// Package model_test exercises temporary model credentials the way a Sender
-// experiences them: HTTP requests against the composed service, a disposable
-// real PostgreSQL holding the shipped schema, and fake WeChat, QQ and Bailian
-// boundaries.
+// Package model_test exercises authorization and model-key issuance over HTTP
+// against disposable PostgreSQL and a fake Bailian provider.
 package model_test
 
 import (
@@ -14,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"sort"
@@ -23,13 +22,13 @@ import (
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/model"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	bailianfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/bailian"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
-	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
 	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
@@ -37,7 +36,6 @@ import (
 const (
 	// credentialsPath is the implemented model credential operation.
 	credentialsPath = "/v1/model/credentials"
-	// loginPath issues the upload credential that operation requires.
 	// logoutPath ends one Sender's access without closing its registration.
 	logoutPath = "/v1/auth/logout"
 	// fixturePath is the accepted model credential contract, relative to this
@@ -84,6 +82,9 @@ type senderBundle struct {
 	Uploader struct {
 		Token string `json:"token"`
 	} `json:"uploader"`
+	Refresh struct {
+		Token string `json:"token"`
+	} `json:"refresh"`
 }
 
 // extractionFormat is the strict structured-output request the Sender sends to
@@ -120,52 +121,63 @@ type modelCredential struct {
 	} `json:"configuration"`
 }
 
-// environment is one composed service with its disposable database and the
-// faked WeChat, QQ and Bailian boundaries.
 type environment struct {
 	casdoor  *fakecasdoor.Fake
 	service  *harness.Service
+	baseURL  string
 	provider *wechatfake.Fake
-	qq       *qqfake.Fake
 	mint     *bailianfake.Fake
 	pool     *sql.DB
 }
 
-// start composes the service against the shipped schema and the harness's own
-// stderr diagnostics.
-func start(t *testing.T) *environment {
-	t.Helper()
-	return startLogging(t, nil)
-}
-
-// startLogging composes the service like start with the supplied diagnostics
-// logger, so a test can inspect what the service reports.
-func startLogging(t *testing.T, logger *slog.Logger) *environment {
+func modelDatabase(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	postgres := harness.StartPostgres(t)
 	postgres.ApplySchema(t, "pin_glide")
-
-	pool, err := db.Open(context.Background(), postgres.DSN)
+	pool, err := db.Open(t.Context(), postgres.DSN)
 	if err != nil {
-		t.Fatalf("open disposable database: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
+	return pool, postgres.DSN
+}
 
-	provider, qqProvider, mint := wechatfake.New(), qqfake.New(), bailianfake.New()
-	if logger == nil {
-		logger = observability.NewLogger(os.Stderr, "integration")
-	}
+// start exercises the actual authentication policy configured by the service.
+func start(t *testing.T) *environment {
+	t.Helper()
+	pool, databaseURL := modelDatabase(t)
+	provider, mint := wechatfake.New(), bailianfake.New()
 	casdoor := fakecasdoor.New(t)
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}, Bailian: mint, Logger: logger}
-	casdoor.Configure(t, &deps)
-	return &environment{
-		casdoor:  casdoor,
-		service:  harness.StartServiceWithDependencies(t, postgres.DSN, deps),
-		provider: provider,
-		qq:       qqProvider,
-		mint:     mint,
-		pool:     pool,
+	deps := api.Dependencies{
+		IdentityProviders: []identity.Provider{provider}, Bailian: mint,
+		Logger: observability.NewLogger(os.Stderr, "integration"),
 	}
+	casdoor.Configure(t, &deps)
+	service := harness.StartServiceWithDependencies(t, databaseURL, deps)
+	return &environment{casdoor: casdoor, service: service, baseURL: service.BaseURL, provider: provider, mint: mint, pool: pool}
+}
+
+const issuanceCredential = "synthetic-model-authorization"
+
+type issuanceAuthorizer struct{}
+
+func (issuanceAuthorizer) Authenticate(_ context.Context, credential string) error {
+	if credential != issuanceCredential {
+		return identity.ErrCredentialInvalid
+	}
+	return nil
+}
+
+// startIssuance exercises the provider and wire contracts with explicit fixture authority.
+func startIssuance(t *testing.T, logger *slog.Logger) *environment {
+	t.Helper()
+	pool, _ := modelDatabase(t)
+	mint := bailianfake.New()
+	service := model.NewService(pool, mint, issuanceAuthorizer{})
+	handler, _ := httpapi.New(http.NewServeMux(), httpapi.Dependencies{Database: pool, Logger: logger, Model: service})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return &environment{baseURL: server.URL, mint: mint, pool: pool}
 }
 
 // configure enables one model configuration the way an operator does, whether
@@ -210,7 +222,7 @@ func (e *environment) credentials(credential string) (*http.Response, []byte, er
 // post issues one request against the composed service.
 func (e *environment) post(path, body, credential string) (*http.Response, []byte, error) {
 	request, err := http.NewRequestWithContext(context.Background(),
-		http.MethodPost, e.service.BaseURL+path, strings.NewReader(body))
+		http.MethodPost, e.baseURL+path, strings.NewReader(body))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -221,7 +233,7 @@ func (e *environment) post(path, body, credential string) (*http.Response, []byt
 		request.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	response, err := e.service.Client.Do(request)
+	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -398,19 +410,18 @@ func assertStrictExtractionSchema(t *testing.T, format extractionFormat) {
 	}
 }
 
-// One upload credential receives one temporary provider key with the enabled
+// Authorized issuance returns one temporary provider key with the enabled
 // configuration snapshot it was issued for: the provider's actual expiry, the
 // workspace-specific base URL, the adopted inference profile and an
 // uncacheable body, while the raw key reaches no database row.
 func TestModelCredentialsReturnTheProviderKeyWithItsConfigurationSnapshot(t *testing.T) {
-	environment := start(t)
+	environment := startIssuance(t, nil)
 	environment.configure(t, "llm-workspace", "qwen3.7-flash")
-	sender := environment.sender(t, "code-model", "openid-model", "")
 
 	actualExpiry := time.Now().UTC().Add(20 * time.Minute).Truncate(time.Second)
 	environment.mint.Answer(model.Credential{APIKey: "st-issued-key", ExpiresAt: actualExpiry})
 
-	response, payload, err := environment.credentials(sender.UserSession.Token)
+	response, payload, err := environment.credentials(issuanceCredential)
 	if err != nil {
 		t.Fatalf("model credentials: %v", err)
 	}

@@ -58,9 +58,7 @@ type Provider interface {
 	TemporaryKey(ctx context.Context, workspaceID string) (Credential, error)
 }
 
-// Authenticator resolves the authority one upload credential carries. The
-// identity service owns those rules, so this domain reuses them instead of
-// restating them, and reports the credential outcomes its transports map.
+// Authenticator authorizes a credential for model-key issuance.
 type Authenticator interface {
 	Authenticate(ctx context.Context, rawCredential string) error
 }

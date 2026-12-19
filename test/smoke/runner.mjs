@@ -44,7 +44,7 @@ function usage() {
     'The runner creates or updates /srv/pin-glide-smoke and its smoke .env, then',
     'writes and cleans up the guarded SQL fixture,',
     'exercises seeded Sender credential/session, Pairing, Delivery, Receiver and real',
-    'Bailian model journeys plus privacy and retention cleanup through the local',
+    'model authority checks plus privacy and retention cleanup through the local',
     'service, then creates a',
     'stopped-writer snapshot and restores it into a disposable database.',
   ].join('\n');
@@ -335,7 +335,7 @@ async function integration({
     session.diagnosticGroups.model = session.requestIds.slice(modelStart);
     const lifecycle = await runLifecycle({ session, plan, database: checkResult.database });
     evidence.record({
-      scenario: 'seeded Sender, Pairing, Delivery, Receiver, retention and real Bailian smoke journey',
+      scenario: 'seeded Sender, Pairing, Delivery, Receiver, retention and model authorization smoke journey',
       status: 'passed',
       details: {
         ...lifecycle,

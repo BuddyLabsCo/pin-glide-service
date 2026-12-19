@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sync/atomic"
 	"testing"
@@ -20,8 +22,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/api"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"os"
-	"path/filepath"
 )
 
 const (
@@ -38,6 +38,7 @@ type Fake struct {
 	Server                *httptest.Server
 	signer                jose.Signer
 	StatusFault           atomic.Value
+	StatusReplyAfter      atomic.Int64
 	Fault                 atomic.Value
 	UnexpectedKeyRequests atomic.Int32
 }
@@ -128,6 +129,7 @@ func New(t *testing.T) *Fake {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		time.Sleep(time.Until(time.Unix(0, fake.StatusReplyAfter.Load())))
 		fault := fake.StatusFault.Load()
 		switch fault {
 		case "unavailable":

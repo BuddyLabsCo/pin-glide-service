@@ -278,189 +278,39 @@ process.stdout.write(JSON.stringify(statements));
   }
 });
 
-test('the model smoke journey uses normal management authority and restores every fault', async () => {
-  const modelSender = { id: 'sender-model', label: 'model', accountID: 'account-a' };
+test('the model smoke probe refuses Sender credentials and preserves the permanent revocation error', async () => {
   const plan = {
     runId: 'model-run',
     senders: [
-      modelSender,
-      { id: 'sender-expired', label: 'model-expired', accountID: 'account-a' },
-      { id: 'sender-revoked', label: 'model-revoked', accountID: 'account-a' },
+      { id: 'sender-model-expired', label: 'model-expired', accountID: 'account-a' },
+      { id: 'sender-model-revoked', label: 'model-revoked', accountID: 'account-a' },
     ],
   };
-  const requestIds = [];
-  const evidenceEntries = [];
-  const secrets = [];
-  const credentialRequests = [];
-  let fault = '';
-  let faultCount = 0;
-  let recoveryIssued = false;
-  let expiredInference = false;
-  let recoveryInferences = 0;
-  let waitedFor = '';
-  const peer = {
-    async infer({ apiKey, configuration, sms }) {
-      assert.equal(apiKey, 'st-smoke-temporary-key');
-      assert.equal(configuration.inference.enable_thinking, false);
-      if (expiredInference) {
-        throw new BailianProblem('expired', { status: 401, requestId: 'provider-expired' });
-      }
-      if (recoveryIssued) recoveryInferences++;
-      if (sms.includes('481927')) return { otp: '481927', requestId: 'provider-otp', finishReason: 'stop' };
-      return { otp: null, requestId: 'provider-null', finishReason: 'stop' };
-    },
-  };
-  const session = {
-    plan,
-    requestIds,
-    evidence: {
-      record(entry) {
-        evidenceEntries.push(entry);
+  const requests = [];
+  const statements = [];
+  const outcome = await runModelScenarios({
+    session: {
+      plan,
+      requestIds: [],
+      evidence: { record() {} },
+      remote: { async sql(statement) { statements.push(statement); } },
+      token: (label, scope) => `${label}-${scope}`,
+      async expectProblem(request, status, code) {
+        requests.push([request, status, code]);
+        return { status, code };
       },
-    },
-    sender(label) {
-      return plan.senders.find(sender => sender.id.endsWith(label));
-    },
-    token(label, scope) {
-      return `${label}-${scope}`;
-    },
-    addSecret(secret) {
-      secrets.push(secret);
-    },
-    async request(request) {
-      assert.equal(request.path, '/v1/model/credentials');
-      credentialRequests.push(request);
-      requestIds.push(recoveryIssued ? 'request-model-recovery' : 'request-model-initial');
-      recoveryIssued = true;
-      return {
-        status: 200,
-        requestId: requestIds.at(-1),
-        cacheControl: 'no-store',
-        body: credentialBody(),
-      };
-    },
-    async expectProblem(request, status, code) {
-      assert.equal(request.path, '/v1/model/credentials');
-      if (request.token === 'model-uploader') {
-        assert.equal(status, 401);
-        assert.equal(code, 'credential_invalid');
-      } else if (request.token === 'model-refresh') {
-        assert.equal(status, 401);
-        assert.equal(code, 'credential_invalid');
-      } else if (request.token === 'model-expired-user_session') {
-        assert.equal(status, 401);
-        assert.equal(code, 'credential_expired');
-      } else if (request.token === 'model-revoked-user_session') {
-        assert.equal(status, 401);
-        assert.equal(code, 'credential_revoked');
-      } else if (fault === 'disabled' || fault === 'missing') {
-        assert.equal(status, 503);
-        assert.equal(code, 'model_configuration_unavailable');
-      } else if (fault === 'invalid-parent' || fault === 'connectivity') {
-        assert.equal(status, 502);
-        assert.equal(code, 'model_provider_error');
-      } else {
-        assert.fail(`unexpected refusal for ${request.token} in ${fault}`);
-      }
-      requestIds.push(`request-${fault || code}`);
-      return { status, code, requestId: requestIds.at(-1) };
-    },
-    remote: {
-      async sqlJSON() {
-        return { ...model };
-      },
-      async sql() {},
-    },
-  };
-  const faults = {
-    async withDisabled(callback) {
-      fault = 'disabled';
-      try {
-        return await callback();
-      } finally {
-        fault = '';
-        faultCount++;
-      }
-    },
-    async withMissing(callback) {
-      fault = 'missing';
-      try {
-        return await callback();
-      } finally {
-        fault = '';
-        faultCount++;
-      }
-    },
-    async withInvalidParentKey(callback) {
-      fault = 'invalid-parent';
-      try {
-        return await callback();
-      } finally {
-        fault = '';
-        faultCount++;
-      }
-    },
-    async withConnectivity(callback) {
-      fault = 'connectivity';
-      try {
-        return await callback();
-      } finally {
-        fault = '';
-        faultCount++;
-      }
-    },
-  };
-
-  const result = await runModelScenarios({
-    session,
-    model,
-    peer,
-    faults,
-    otp: '481927',
-    now: () => new Date('2026-10-21T00:00:00Z'),
-    wait: async expiresAt => {
-      waitedFor = expiresAt;
-      expiredInference = true;
-      return {
-        expiresAt,
-        observedAt: '2026-10-21T00:10:01.000Z',
-        waitedMs: 601_000,
-      };
     },
   });
-
-  assert.equal(credentialRequests.length, 2);
-  assert.equal(credentialRequests[0].token, 'model-user_session');
-  assert.equal(credentialRequests[1].token, 'model-user_session');
-  assert.deepEqual(credentialRequests.map(request => request.path), [
-    '/v1/model/credentials',
-    '/v1/model/credentials',
+  assert.equal(outcome.status, 'passed');
+  assert.equal(statements.length, 2);
+  assert.match(statements[0], /expires_at/);
+  assert.match(statements[1], /state = 'revoked'/);
+  const request = token => ({ method: 'POST', path: '/v1/model/credentials', token });
+  assert.deepEqual(requests, [
+    [request('model-user_session'), 401, 'credential_invalid'],
+    [request('model-uploader'), 401, 'credential_invalid'],
+    [request('model-refresh'), 401, 'credential_invalid'],
+    [request('model-expired-user_session'), 401, 'credential_expired'],
+    [request('model-revoked-user_session'), 409, 'device_registration_revoked'],
   ]);
-  assert.equal(faultCount, 4);
-  assert.equal(waitedFor, '2026-10-21T00:10:00.000Z');
-  assert.deepEqual(secrets, [
-    'sk-smoke-invalid-parent-key',
-    '481927',
-    'Pin Glide smoke: your verification code is 481927. Do not share it.',
-    'Pin Glide smoke: this reminder contains no verification code.',
-    'st-smoke-temporary-key',
-    'st-smoke-temporary-key',
-  ]);
-  assert.equal(result.messagesUploaded, 0);
-  assert(recoveryInferences >= 1);
-  assert.equal(result.expiry.status, 401);
-  assert.equal(result.expiry.requestId, 'provider-expired');
-  assert.deepEqual(
-    evidenceEntries.map(entry => entry.scenario),
-    [
-      'model credential snapshot and configured provider profile',
-      'real Bailian text-only strict OTP inference',
-      'model credential authority refusals',
-      'model configuration and provider fault restoration',
-      'actual temporary-key expiry',
-    ],
-  );
-  assert(!JSON.stringify(evidenceEntries).includes('st-smoke-temporary-key'));
-  assert(!JSON.stringify(evidenceEntries).includes('481927'));
-  assert(!JSON.stringify(evidenceEntries).includes('Pin Glide smoke:'));
 });

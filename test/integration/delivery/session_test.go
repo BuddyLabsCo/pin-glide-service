@@ -23,7 +23,6 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	fakecasdoor "github.com/BuddyLabsCo/pin-glide-service/test/fakes/casdoor"
-	qqfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/qq"
 	wechatfake "github.com/BuddyLabsCo/pin-glide-service/test/fakes/wechat"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
@@ -44,7 +43,6 @@ type environment struct {
 	casdoor     *fakecasdoor.Fake
 	service     *harness.Service
 	provider    *wechatfake.Fake
-	qq          *qqfake.Fake
 	pool        *sql.DB
 	postgres    *harness.Postgres
 	databaseURL string
@@ -69,22 +67,21 @@ func start(t *testing.T) *environment {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	provider, qqProvider := wechatfake.New(), qqfake.New()
+	provider := wechatfake.New()
 	channel := newControlledChannel()
 	casdoor := fakecasdoor.New(t)
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider, qqProvider}}
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{provider}}
 	casdoor.Configure(t, &deps)
 	return &environment{
 		casdoor:     casdoor,
 		service:     harness.StartServiceWithDependencies(t, postgres.DSN, deps),
 		provider:    provider,
-		qq:          qqProvider,
 		pool:        pool,
 		postgres:    postgres,
 		databaseURL: postgres.DSN,
 		channel:     channel,
 		delivery: domain.NewService(pool, channel,
-			domain.NewAuthenticator(identity.NewService(pool, provider, qqProvider))),
+			domain.NewAuthenticator(identity.NewService(pool, provider))),
 	}
 }
 
@@ -108,7 +105,7 @@ func (e *environment) restart(t *testing.T) {
 	if err := e.service.Stop(); err != nil {
 		t.Fatalf("stop the composed service: %v", err)
 	}
-	deps := api.Dependencies{IdentityProviders: []identity.Provider{e.provider, e.qq}}
+	deps := api.Dependencies{IdentityProviders: []identity.Provider{e.provider}}
 	e.casdoor.Configure(t, &deps)
 	e.service = harness.StartServiceWithDependencies(t, e.databaseURL, deps)
 }
@@ -160,14 +157,6 @@ func (e *environment) sender(t *testing.T, _ string, openID string) bundle {
 	t.Helper()
 	var issued bundle
 	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderWeChat, AppID: "wx-app", OpenID: openID}, nil, &issued)
-	return issued
-}
-
-// qqSender logs in one QQ installation and returns its credential bundle.
-func (e *environment) qqSender(t *testing.T, _ string, openID string) bundle {
-	t.Helper()
-	var issued bundle
-	harness.SignIn(t, e.service, e.casdoor, identity.Identity{Provider: identity.ProviderQQ, AppID: "qq-app", OpenID: openID}, nil, &issued)
 	return issued
 }
 

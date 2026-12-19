@@ -74,9 +74,6 @@ func (s *Service) CompleteLogin(ctx context.Context, request LoginRequest, verif
 	if err != nil {
 		return Bundle{}, err
 	}
-	if !verified.ExpiresAt.After(time.Now()) {
-		return Bundle{}, ErrCredentialInvalid
-	}
 	if !active {
 		if err := s.disableAccount(ctx, verified, disable); err != nil {
 			return Bundle{}, err
@@ -138,11 +135,7 @@ func (s *Service) disableAccount(ctx context.Context, proof VerifiedLogin, disab
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC()
-	var accountID string
-	err = tx.QueryRowContext(ctx, `
-UPDATE pin_glide.identity_accounts SET disabled_at = COALESCE(disabled_at, $3)
-WHERE issuer = $1 AND subject = $2
-RETURNING id`, proof.Issuer, proof.Subject, now).Scan(&accountID)
+	accountID, err := markAccountDisabled(ctx, tx, proof, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -154,17 +147,7 @@ RETURNING id`, proof.Issuer, proof.Subject, now).Scan(&accountID)
 	if err != nil {
 		return err
 	}
-	// Take the Sender locks before reading credentials so a refresh that
-	// committed while we waited is included in the revocation.
-	if _, err := tx.ExecContext(ctx, `
-SELECT id FROM pin_glide.identity_sender_registrations
-WHERE account_id = $1 ORDER BY id FOR UPDATE`, accountID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-UPDATE pin_glide.identity_credentials SET revoked_at = $2
-WHERE sender_id IN (SELECT id FROM pin_glide.identity_sender_registrations WHERE account_id = $1)
-  AND revoked_at IS NULL`, accountID, now); err != nil {
+	if err := revokeAccountSenderCredentials(ctx, tx, accountID, now); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	httpidentity "github.com/BuddyLabsCo/pin-glide-service/internal/api/httpapi/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
@@ -97,9 +99,25 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	active, issued := e.paired(t, owner, "Retained Receiver")
 	connection := receiverConnected(t, e, issued.ReceiverToken)
 	pending, grant := e.readySession(t, owner)
-	body := harness.LoginBody(t, e.service, e.casdoor, harness.FixtureSubject("wechat", "wx-app", openID), "Restored Sender", &owner.SenderID)
+	pendingSocket := e.dial(t, pending.SessionID, grant)
+	var initial protocol.PairingState
+	readFrame(t, pendingSocket, &initial)
+	subject := harness.FixtureSubject("wechat", "wx-app", openID)
+	challenge, err := harness.LoginChallenge(t.Context(), e.service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiry := time.Now().Truncate(time.Second).Add(2 * time.Second)
+	proof := e.casdoor.IDToken(t, subject, challenge.Nonce, map[string]any{"exp": expiry.Unix()})
+	body, err := json.Marshal(httpidentity.LoginCompleteRequest{
+		ContextID: challenge.ContextID, IDToken: proof, DeviceName: "Restored Sender", SenderID: &owner.SenderID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.casdoor.StatusFault.Store("disabled")
-	if status, _ := e.post(t, harness.LoginPath, body, ""); status != http.StatusUnauthorized {
+	e.casdoor.StatusReplyAfter.Store(expiry.Add(100 * time.Millisecond).UnixNano())
+	if status, _ := e.post(t, harness.LoginPath, string(body), ""); status != http.StatusUnauthorized {
 		t.Fatalf("inactive Account login returned %d", status)
 	}
 
@@ -108,6 +126,14 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	if _, _, err := connection.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("inactive Account's Receiver did not get a policy close: %v", err)
 	}
+	var canceled protocol.PairingState
+	readFrame(t, pendingSocket, &canceled)
+	if canceled.Session.State != "canceled" {
+		t.Fatalf("Pairing Socket read state %q, want canceled", canceled.Session.State)
+	}
+	if _, _, err := pendingSocket.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("canceled Pairing Socket did not get a policy close: %v", err)
+	}
 	receiverRejected(t, e, issued.ReceiverToken, http.StatusUnauthorized, "credential_invalid")
 	assertAccountRejected(t, e, owner.UserSession.Token)
 	if status, _, _ := e.redeem(t, pending.SessionID, grant, "disabled-grant", 0); status != http.StatusGone {
@@ -115,7 +141,8 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	}
 
 	e.casdoor.StatusFault.Store("")
-	status, response := e.post(t, harness.LoginPath, body, "")
+	activeProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Restored Sender", &owner.SenderID)
+	status, response := e.post(t, harness.LoginPath, activeProof, "")
 	var restored bundle
 	if err := json.Unmarshal(response, &restored); err != nil {
 		t.Fatal(err)

@@ -22,14 +22,10 @@ func NewService(pool *sql.DB, provider Provider, authenticator Authenticator) *S
 	return &Service{pool: pool, provider: provider, authenticator: authenticator}
 }
 
-// Credentials issues one temporary provider credential with the enabled
-// configuration snapshot it belongs to, for the Sender whose upload credential
-// authorizes the request. Authority is decided before the configuration is
-// read; the snapshot is read in one statement and the provider is called
-// outside any database transaction, so the credential and the configuration
-// returned are the ones read and used together.
-func (s *Service) Credentials(ctx context.Context, uploadCredential string) (Issued, error) {
-	if err := s.authenticator.Authenticate(ctx, uploadCredential); err != nil {
+// Credentials issues a temporary provider credential from one enabled
+// configuration snapshot after the configured authorization check.
+func (s *Service) Credentials(ctx context.Context, credential string) (Issued, error) {
+	if err := s.authenticator.Authenticate(ctx, credential); err != nil {
 		return Issued{}, err
 	}
 
@@ -44,9 +40,9 @@ func (s *Service) Credentials(ctx context.Context, uploadCredential string) (Iss
 	if s.provider == nil {
 		return Issued{}, ErrProvider
 	}
-	credential, err := s.provider.TemporaryKey(ctx, configuration.WorkspaceID)
+	issued, err := s.provider.TemporaryKey(ctx, configuration.WorkspaceID)
 	if err != nil {
 		return Issued{}, err
 	}
-	return Issued{Credential: credential, Configuration: configuration}, nil
+	return Issued{Credential: issued, Configuration: configuration}, nil
 }

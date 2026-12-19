@@ -2,7 +2,9 @@ package identity
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db/jetgen/pin_glide/enum"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/db/jetgen/pin_glide/model"
@@ -37,4 +39,27 @@ func scanAccountProfile(ctx context.Context, db qrm.Queryable, statement postgre
 		return AccountProfile{}, ErrCredentialInvalid
 	}
 	return AccountProfile{AccountID: row.ID, Nickname: row.Nickname, AvatarURL: row.AvatarURL}, err
+}
+
+func markAccountDisabled(ctx context.Context, tx *sql.Tx, proof VerifiedLogin, now time.Time) (string, error) {
+	var accountID string
+	err := tx.QueryRowContext(ctx, `
+UPDATE pin_glide.identity_accounts SET disabled_at = COALESCE(disabled_at, $3)
+WHERE issuer = $1 AND subject = $2
+RETURNING id`, proof.Issuer, proof.Subject, now).Scan(&accountID)
+	return accountID, err
+}
+
+func revokeAccountSenderCredentials(ctx context.Context, tx *sql.Tx, accountID string, now time.Time) error {
+	// Lock before reading credentials so a refresh that commits while we wait is also revoked.
+	if _, err := tx.ExecContext(ctx, `
+SELECT id FROM pin_glide.identity_sender_registrations
+WHERE account_id = $1 ORDER BY id FOR UPDATE`, accountID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+UPDATE pin_glide.identity_credentials SET revoked_at = $2
+WHERE sender_id IN (SELECT id FROM pin_glide.identity_sender_registrations WHERE account_id = $1)
+  AND revoked_at IS NULL`, accountID, now)
+	return err
 }
