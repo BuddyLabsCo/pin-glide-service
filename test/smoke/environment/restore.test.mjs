@@ -50,6 +50,32 @@ test('disposable restore validates restored facts and propagates failure', async
   assert.equal(restoreInput.image, 'ghcr.io/example/postgres:18');
   assert.match(restoreInput.name, /^smoke_restore_[a-f0-9]{16}$/);
 
+  const newReleaseOptions = {
+    release: '1.2.3',
+    upgradeOrigin: '1.2.2',
+    model: facts.model,
+    postgresImage: 'ghcr.io/example/postgres:18',
+    expectsAuthContexts: true,
+    restoreFacts,
+  };
+  await assert.rejects(
+    () => restoreSnapshotToDisposableDatabase({ target: TARGET }, '/snapshots/test.dump', newReleaseOptions),
+    /identity_auth_contexts/,
+  );
+  const currentFacts = {
+    ...facts,
+    database: TARGET.database,
+    hasAuthContexts: true,
+    retention: [...facts.retention, {
+      schema: 'pin_glide', table: 'identity_auth_contexts', days: 7, column: 'expires_at',
+    }],
+  };
+  const current = await restoreSnapshotToDisposableDatabase({ target: TARGET }, '/snapshots/test.dump', {
+    ...newReleaseOptions,
+    restoreFacts: async () => currentFacts,
+  });
+  assert.equal(current.retentionPolicies, 8);
+
   await assert.rejects(() => restoreSnapshotToDisposableDatabase({ target: TARGET }, '/snapshots/test.dump', {
     release: '1.2.3',
     postgresImage: 'ghcr.io/example/postgres:18',

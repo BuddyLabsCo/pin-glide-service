@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,9 +26,12 @@ const (
 	HookSecret   = "synthetic-webhook-secret"
 )
 
+var pkceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+
 type Fake struct {
-	Server *httptest.Server
-	Fault  atomic.Value
+	Server                *httptest.Server
+	Fault                 atomic.Value
+	UnexpectedKeyRequests atomic.Int32
 }
 
 func New(t *testing.T) *Fake {
@@ -66,10 +70,24 @@ func New(t *testing.T) *Fake {
 			"webhook_secret":                   HookSecret,
 		})
 	})
+	mux.HandleFunc("GET /unexpected-keys", func(w http.ResponseWriter, _ *http.Request) {
+		fake.UnexpectedKeyRequests.Add(1)
+		sendJSON(w, keys)
+	})
 	mux.HandleFunc("GET /.well-known/pin-glide/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		switch fake.Fault.Load() {
 		case "outage":
 			http.Error(w, ClientSecret+" "+HookSecret, http.StatusBadGateway)
+			return
+		case "encryption":
+			sendJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
+				Key: &key.PublicKey, Algorithm: "RSA-OAEP",
+			}}})
+			return
+		case "mismatched-algorithm":
+			sendJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
+				Key: &key.PublicKey, Use: "sig", Algorithm: "ES256",
+			}}})
 			return
 		case "keys":
 			sendJSON(w, jose.JSONWebKeySet{})
@@ -92,10 +110,11 @@ func New(t *testing.T) *Fake {
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		query, _ := authorization.Load().(url.Values)
-		sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
+		verifier := r.FormValue("code_verifier")
+		sum := sha256.Sum256([]byte(verifier))
 		if r.FormValue("code") != "browser-code" || r.FormValue("grant_type") != "authorization_code" ||
 			r.FormValue("client_id") != ClientID || r.FormValue("redirect_uri") != Callback ||
-			r.Form.Has("client_secret") || r.Header.Get("Authorization") != "" ||
+			!pkceVerifier.MatchString(verifier) || r.Form.Has("client_secret") || r.Header.Get("Authorization") != "" ||
 			base64.RawURLEncoding.EncodeToString(sum[:]) != query.Get("code_challenge") {
 			http.Error(w, "invalid code exchange", http.StatusBadRequest)
 			return

@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const mode = process.argv[2];
 assert.equal(mode, '--integration-ready', 'Use --integration-ready');
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(COMPOSE_|PIN_GLIDE_|POSTGRES_|RELEASE$)/.test(key)));
+  !/^(COMPOSE_|PIN_GLIDE_|POSTGRES_|CASDOOR_|RELEASE$)/.test(key)));
 const project = `pin-glide-smoke-${randomBytes(8).toString('hex')}`;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), `${project}-`));
 const logfile = path.join(work, 'commands.log');

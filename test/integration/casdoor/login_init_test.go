@@ -81,19 +81,24 @@ FROM pin_glide.identity_auth_contexts WHERE id = $1`, challenge.ContextID).Scan(
 
 	testSenderCodeExchange(t, provider.Server.Client(), challenges[0])
 
-	for _, fault := range []string{"issuer", "source", "keys", "outage"} {
-		provider.Fault.Store(fault)
-		body := postLoginInit(t, service, http.StatusServiceUnavailable)
-		var problem struct{ Code string }
-		decode(t, body, &problem)
-		if problem.Code != "service_unavailable" {
-			t.Errorf("Casdoor fault %q yielded problem code %q", fault, problem.Code)
-		}
-		response := service.Get(t, "/health")
-		_ = response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			t.Errorf("health status during Casdoor fault = %d", response.StatusCode)
-		}
+	for _, fault := range []string{"issuer", "source", "keys", "encryption", "mismatched-algorithm", "outage"} {
+		t.Run(fault, func(t *testing.T) {
+			provider.Fault.Store(fault)
+			body := postLoginInit(t, service, http.StatusServiceUnavailable)
+			var problem struct{ Code string }
+			decode(t, body, &problem)
+			if problem.Code != "service_unavailable" {
+				t.Errorf("Casdoor fault %q yielded problem code %q", fault, problem.Code)
+			}
+			response := service.Get(t, "/health")
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Errorf("health status during Casdoor fault = %d", response.StatusCode)
+			}
+		})
+	}
+	if requests := provider.UnexpectedKeyRequests.Load(); requests != 0 {
+		t.Errorf("Service requested the unexpected signing-key source %d times", requests)
 	}
 	var contexts int
 	if err := pool.QueryRowContext(t.Context(), "SELECT count(*) FROM pin_glide.identity_auth_contexts").Scan(&contexts); err != nil || contexts != 2 {
@@ -154,7 +159,9 @@ func testSenderCodeExchange(t *testing.T, client *http.Client, challenge protoco
 	if discovery.Issuer != challenge.Issuer {
 		t.Fatal("Sender discovery issuer differs from the trusted Service response")
 	}
-	verifier := rand.Text()
+	var entropy [32]byte
+	rand.Read(entropy[:])
+	verifier := base64.RawURLEncoding.EncodeToString(entropy[:])
 	state := rand.Text()
 	sum := sha256.Sum256([]byte(verifier))
 	query := url.Values{

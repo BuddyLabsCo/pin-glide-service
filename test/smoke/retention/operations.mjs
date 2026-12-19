@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { retentionFor } from '../environment/database.mjs';
 import {
   cleanupCallSQL,
   renderConfigurationDeleteProbeSQL,
@@ -54,14 +53,15 @@ async function sqlFiles(directory, relativeDirectory) {
   return found;
 }
 
-export function assertDurableBaseline(state) {
+export function assertDurableBaseline(state, database) {
   if (
     state.durable.accounts !== 2
     || state.durable.receiver !== 1
     || state.durable.receiverCredential !== 1
     || state.durable.pairing !== 1
     || state.durable.model !== 1
-    || state.durable.retentionPolicies !== retentionFor(state.durable.hasAuthContexts).size
+    || state.durable.hasAuthContexts !== database.expectsAuthContexts
+    || state.durable.retentionPolicies !== database.retentionPolicies
     || state.durable.retentionJob !== 1
   ) {
     throw new Error('The run-owned durable authority or configuration is incomplete');
@@ -72,7 +72,6 @@ export function assertDurableState(before, after) {
   if (JSON.stringify(before.durable) !== JSON.stringify(after.durable)) {
     throw new Error('Scheduled cleanup changed durable configuration, authority or release-ledger state');
   }
-  assertDurableBaseline(after);
 }
 
 export async function interruptedCleanup(session, plan, fixture) {

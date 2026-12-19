@@ -8,8 +8,8 @@ export const retention = new Map([
   ['cron/job_run_details', { days: 30, column: 'end_time' }],
 ]);
 
-export function retentionFor(hasAuthContexts) {
-  if (!hasAuthContexts) return retention;
+function retentionFor(expectsAuthContexts) {
+  if (!expectsAuthContexts) return retention;
   return new Map([...retention, ['pin_glide/identity_auth_contexts', { days: 7, column: 'expires_at' }]]);
 }
 
@@ -49,7 +49,7 @@ function verifyScripts(actual, expected, label) {
   return current.size;
 }
 
-export function validateConfiguration(facts, model, { cronActive = true } = {}) {
+export function validateConfiguration(facts, model, { cronActive = true, expectsAuthContexts = false } = {}) {
   if (
     !model
     || facts.model?.id !== model.id
@@ -60,8 +60,12 @@ export function validateConfiguration(facts, model, { cronActive = true } = {}) 
     throw new Error('Enabled model configuration does not match the release Data Script');
   }
 
+  if ((facts.hasAuthContexts === true) !== expectsAuthContexts) {
+    throw new Error('The identity_auth_contexts table presence does not match the selected release');
+  }
+
   const policies = uniqueMap(facts.retention || [], row => `${row.schema}/${row.table}`, 'retention policy');
-  const expectedPolicies = retentionFor(facts.hasAuthContexts);
+  const expectedPolicies = retentionFor(expectsAuthContexts);
   if (policies.size !== expectedPolicies.size) throw new Error('Retention policies are incomplete or unapproved');
   for (const [identity, expected] of expectedPolicies) {
     const policy = policies.get(identity);
@@ -100,7 +104,8 @@ export function validateDatabaseFacts(facts, { release, scripts, origins = null,
     origins,
     upgradeOrigin,
   });
-  const configuration = validateConfiguration(facts, model);
+  const expectsAuthContexts = Object.hasOwn(scripts.data, 'issue_125_1_auth_context_retention.sql');
+  const configuration = validateConfiguration(facts, model, { expectsAuthContexts });
 
   for (const [identity, exitCode] of Object.entries({
     'release:apply': 0,
@@ -126,6 +131,7 @@ export function validateDatabaseFacts(facts, { release, scripts, origins = null,
     installation: history.installation,
     upgradeOrigin: history.upgradeOrigin,
     model: { ...facts.model },
+    expectsAuthContexts,
     retentionPolicies: configuration.retentionPolicies,
     dataScripts,
     migrationScripts,

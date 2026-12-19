@@ -69,7 +69,7 @@ export function rewriteCompose(config, project) {
 
 function cleanEnvironment() {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(?:COMPOSE_|RELEASE$|PIN_GLIDE_|POSTGRES_|BAILIAN_|WECHAT_|QQ_)/.test(key)));
+    !/^(?:COMPOSE_|RELEASE$|PIN_GLIDE_|POSTGRES_|BAILIAN_|WECHAT_|QQ_|CASDOOR_)/.test(key)));
 }
 
 function writePrivate(filename, value) {

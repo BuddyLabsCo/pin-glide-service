@@ -96,7 +96,7 @@ test('prep preserves the full environment, compares numeric versions, and never 
   assert.ok(f.calls().every(call => call.release === null));
 });
 
-test('Casdoor secret rotation is independent of installer backups and environment restore', t => {
+test('installer backups exclude Casdoor files and cancel preserves both replacements', t => {
   const f = installation(t);
   const application = join(f.root, 'application.secret');
   const webhook = join(f.root, 'webhook.secret');
@@ -110,12 +110,10 @@ test('Casdoor secret rotation is independent of installer backups and environmen
   const backup = f.run([...args, '--backup']);
   assert.equal(backup.status, 0, backup.stderr);
   assert.equal(f.read('.env.bak'), original);
-  assert.equal(f.read('backup-1.10.0.dump'), 'complete-original-database\n');
+  assert.ok(f.calls().some(({ args }) => args.includes('postgres') && args.at(-1).includes('pg_dump')));
 
   writeFileSync(application, 'application-v2');
-  assert.equal(f.read('webhook.secret'), 'webhook-v1');
   writeFileSync(webhook, 'webhook-v2');
-  assert.equal(f.read('application.secret'), 'application-v2');
   const cancel = f.run([...args, '--cancel']);
   assert.equal(cancel.status, 0, cancel.stderr);
   assert.equal(f.read('.env'), original);

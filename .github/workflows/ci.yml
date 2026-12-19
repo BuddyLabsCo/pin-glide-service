@@ -119,8 +119,8 @@ jobs:
       - name: Run tests
         run: make test
 
-      - name: Test Casdoor integration against disposable PostgreSQL
-        run: go test -tags=integration ./test/integration/casdoor
+      - name: Test Casdoor and retention against disposable PostgreSQL
+        run: go test -tags=integration ./test/integration/casdoor ./test/integration/privacy
 
   build:
     name: Build and upload evidence

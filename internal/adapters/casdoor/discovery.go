@@ -3,6 +3,11 @@ package casdoor
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"io"
@@ -71,11 +76,39 @@ func (d *Discovery) LoginConfiguration(ctx context.Context) (identity.LoginConfi
 		return identity.LoginConfiguration{}, errors.New("could not read Casdoor signing keys")
 	}
 	for _, key := range keys.Keys {
-		if key.IsPublic() && key.Valid() && (key.Use == "" || key.Use == "sig") {
+		if isPublicSigningKey(key) {
 			return identity.LoginConfiguration{Issuer: d.issuer, ClientID: d.clientID, DiscoveryURL: discoveryURL}, nil
 		}
 	}
 	return identity.LoginConfiguration{}, errors.New("no public signing key in Casdoor JWKS")
+}
+
+func isPublicSigningKey(key jose.JSONWebKey) bool {
+	if !key.IsPublic() || !key.Valid() || (key.Use != "" && key.Use != "sig") {
+		return false
+	}
+	alg := jose.SignatureAlgorithm(key.Algorithm)
+	if alg == "" {
+		return true
+	}
+	switch public := key.Key.(type) {
+	case *rsa.PublicKey:
+		switch alg {
+		case jose.RS256, jose.RS384, jose.RS512, jose.PS256, jose.PS384, jose.PS512:
+			return true
+		}
+	case *ecdsa.PublicKey:
+		return (alg == jose.ES256 && public.Curve == elliptic.P256()) ||
+			(alg == jose.ES384 && public.Curve == elliptic.P384()) ||
+			(alg == jose.ES512 && public.Curve == elliptic.P521())
+	case ed25519.PublicKey:
+		return alg == jose.EdDSA
+	case *mldsa.PublicKey:
+		return (alg == jose.MLDSA44 && public.Parameters() == mldsa.MLDSA44()) ||
+			(alg == jose.MLDSA65 && public.Parameters() == mldsa.MLDSA65()) ||
+			(alg == jose.MLDSA87 && public.Parameters() == mldsa.MLDSA87())
+	}
+	return false
 }
 
 func httpsURL(value string) (*url.URL, error) {

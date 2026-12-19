@@ -129,7 +129,8 @@ export async function verifyRecovery({
     const health = await checkResult.http.call({ path: '/health' });
     if (health.body?.status !== 'ok') throw new Error('API did not recover after the stopped snapshot');
     const liveFacts = await checkResult.remote.schemaAudits();
-    const liveConfiguration = validateConfiguration(liveFacts, checkResult.model);
+    const { expectsAuthContexts } = checkResult.database;
+    const liveConfiguration = validateConfiguration(liveFacts, checkResult.model, { expectsAuthContexts });
     if (Number(liveFacts.runningCronJobs) !== 0 || Number(liveFacts.cronBackends) !== 0) {
       throw new Error('Scheduled SQL was still running after the recovery snapshot completed');
     }
@@ -169,6 +170,7 @@ export async function verifyRecovery({
         origins: checkResult.release.origins,
         upgradeOrigin: checkResult.release.upgradeOrigin,
         model: checkResult.model,
+        expectsAuthContexts,
         postgresImage: checkResult.postgresImage,
         retentionDrainProbe: { name: drainProbe.probeName, schedule: drainProbeSchedule },
       },

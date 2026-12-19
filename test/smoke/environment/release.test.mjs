@@ -64,11 +64,17 @@ test('database facts require the selected release, approved model, complete ledg
       'pin_glide:apply': 0,
       'pin_glide:check': 0,
     },
-    dataScripts: [{ filename: 'issue_33_1_model_configuration.sql', checksum }],
+    dataScripts: [
+      { filename: 'issue_33_1_model_configuration.sql', checksum },
+      { filename: 'issue_125_1_auth_context_retention.sql', checksum },
+    ],
     migrationScripts: [{ schema: 'pin_glide', filename: 'issue_77_1.sql', checksum }],
   };
   const expectedScripts = {
-    data: { 'issue_33_1_model_configuration.sql': checksum },
+    data: {
+      'issue_33_1_model_configuration.sql': checksum,
+      'issue_125_1_auth_context_retention.sql': checksum,
+    },
     migrations: { 'pin_glide/issue_77_1.sql': checksum },
   };
   const origins = {
@@ -85,6 +91,23 @@ test('database facts require the selected release, approved model, complete ledg
   });
   assert.equal(summary.release, '1.2.3');
   assert.equal(summary.model.workspaceId, 'ws-kea2u5v9va6wsdvh');
+
+  const olderDatabase = {
+    ...facts,
+    hasAuthContexts: false,
+    retention: facts.retention.filter(policy => policy.table !== 'identity_auth_contexts'),
+  };
+  const releaseOptions = { release: '1.2.3', scripts: expectedScripts, origins, upgradeOrigin: '1.2.2', model };
+  assert.throws(() => validateDatabaseFacts(olderDatabase, releaseOptions), /identity_auth_contexts/);
+  assert.throws(() => validateDatabaseFacts({ ...olderDatabase, hasAuthContexts: true }, releaseOptions), /Retention policies/);
+  assert.throws(() => validateDatabaseFacts({ ...facts, hasAuthContexts: false }, releaseOptions), /identity_auth_contexts/);
+
+  const olderScripts = structuredClone(expectedScripts);
+  delete olderScripts.data['issue_125_1_auth_context_retention.sql'];
+  assert.equal(validateDatabaseFacts({
+    ...olderDatabase,
+    dataScripts: [{ filename: 'issue_33_1_model_configuration.sql', checksum }],
+  }, { ...releaseOptions, scripts: olderScripts }).retentionPolicies, 7);
 
   const wrongTimezone = structuredClone(facts);
   wrongTimezone.cronTimezone = 'Asia/Shanghai';

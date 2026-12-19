@@ -8,7 +8,7 @@ import {
 import { quote } from '../support/shell.mjs';
 
 const repository = 'BuddyLabsCo/pin-glide-service';
-const deploymentEnvironment = /^(?:COMPOSE_|RELEASE$|PIN_GLIDE_|POSTGRES_|BAILIAN_|WECHAT_|QQ_)/;
+const deploymentEnvironment = /^(?:COMPOSE_|RELEASE$|PIN_GLIDE_|POSTGRES_|BAILIAN_|WECHAT_|QQ_|CASDOOR_)/;
 export const snapshotName = /^pin-glide-snapshot-\d{8}T\d{6}\.\d{9}Z-[0-9]+\.dump$/;
 export const externalWriterQuery = `
 SELECT json_build_object(
