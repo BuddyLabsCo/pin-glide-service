@@ -374,6 +374,9 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
     VALUES ('delivery-local', 'sender-local', 'message-local', 'receiver-local', 'pairing-local');
     INSERT INTO pin_glide.identity_auth_contexts (id, nonce_digest, purpose, expires_at)
     VALUES ('context-local', 'snapshot-nonce-digest', 'login', now() + interval '1 hour');
+    INSERT INTO pin_glide.identity_auth_contexts (id, nonce_digest, purpose, expires_at, account_id, sender_id, device_id)
+    VALUES ('context-owner', 'snapshot-owner-nonce-digest', 'revoke_device', now() + interval '1 hour',
+            'account-local', 'sender-local', 'receiver-local');
     CREATE SCHEMA fixture;
     CREATE TABLE fixture.cron_calls (called_at timestamptz NOT NULL DEFAULT now());
     SELECT cron.schedule('pin_glide_dev_canary', '1 second', 'INSERT INTO fixture.cron_calls DEFAULT VALUES');
@@ -419,8 +422,8 @@ if (args[0] === 'build') fs.writeFileSync(args[args.indexOf('-o') + 1], ${JSON.s
   assert.equal(sql("SELECT alias || '|' || state FROM pin_glide.pairing_pairings WHERE id = 'pairing-local'"),
     'local alias|active');
   assert.equal(sql("SELECT count(*) FROM pin_glide.delivery_deliveries WHERE id = 'delivery-local'"), '1');
-  assert.equal(sql("SELECT nonce_digest || '|' || (expires_at < now())::text FROM pin_glide.identity_auth_contexts WHERE id = 'context-local'"),
-    'masked|true');
+  assert.equal(sql("SELECT nonce_digest || '|' || (expires_at < now())::text FROM pin_glide.identity_auth_contexts WHERE id IN ('context-local', 'context-owner') ORDER BY id"),
+    'masked|true\nmasked|true');
   assert.equal(sql("SELECT extversion FROM pg_extension WHERE extname = 'anon'"), '3.2.3');
   assert.equal(sql("SELECT extversion FROM pg_extension WHERE extname = 'pg_cron'"), '1.6');
   assert(Number(sql("SELECT count(*) FROM cron.job WHERE active")) > 0);

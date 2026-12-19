@@ -27,7 +27,7 @@ No offline ciphertext backlog, historical SMS API, server-side inference, additi
 - Service assigns a distinct registration ID to each app installation. Omit `senderId` to register a new Sender. With a saved ID, Service restores only an owned active registration.
 - Ordinary Sender logout stops new local forwarding and revokes its service credentials while preserving its Pairings and local pairing keys.
 - Account switching revokes the old Sender credentials, removes that Sender's own Pairings, clears its old local identity/keys, and creates a new registration.
-- Ordinary management changes only the current Sender's associations. Fresh WeChat or QQ identity verification additionally permits Account-owner security revocation of any owned device. Global Receiver revocation closes its connection and affects all of its Pairings.
+- Ordinary management changes only the current Sender's associations. Fresh Casdoor reauthentication permits Account-owner security revocation of the one confirmed device. Global Receiver revocation closes its connection and affects all of its Pairings.
 - A shared Receiver may have independent Pairings with multiple Senders in the same Account. Removing one Pairing does not remove the others or close their shared delivery connection.
 
 ### Sender login, security revocation and re-pairing
@@ -35,6 +35,10 @@ No offline ciphertext backlog, historical SMS API, server-side inference, additi
 The user approved these lifecycle rules in [Sender lifecycle and re-pairing](https://github.com/BuddyLabsCo/pin-glide-service/issues/2#issuecomment-6080579614).
 
 Completing Casdoor sign-in consumes the challenge and issues M/U/F in one transaction. Restoration replaces the previous credential family and preserves Pairings. If a response is lost, start a new sign-in. Serialize issuance with refresh/logout/security revocation; delayed old operations cannot restore the replaced family. A revoked previous family cannot revoke a later freshly authenticated family. Ordinary refresh keeps its approved access-token overlap rules.
+
+After confirming the action and device, call `POST /v2/auth/owner/init` with M, `operation: revoke_device` and `deviceId`. The Service supplies the public login configuration and a five-minute challenge bound to the Account, acting Sender, operation and device. Start a new browser authorization code flow with fresh state, the returned nonce, S256 PKCE, `prompt=login` and `max_age=0` for local password reauthentication. Validate the callback URI and state before exchanging the code.
+
+Send M, `contextId` and the signed `idToken` to `POST /v2/devices/{id}/revoke`. The Service verifies the signed claims and requires `auth_time` at or after the challenge's issue time at OIDC timestamp precision. It checks current Organization status, then rechecks M and ownership and consumes the context in the revocation transaction. A successful response is an empty 204. Unusable, mismatched, expired or consumed proofs return 401. An inconclusive Account lookup returns 503 and leaves the proof available until it expires. Confirmed inactivity applies the same Account-wide cleanup as sign-in and preserves registrations and established Pairings.
 
 Account-owner security revocation of a Sender permanently closes that registration, invalidates all its credentials, cancels its unfinished authorized pairing operations and removes its Pairings. The old deviceId cannot be restored. A fresh login without the old Sender ID creates a new registration for subsequent re-pairing. Return 409 device_registration_revoked for an owned security-revoked Sender ID; unknown or caller-invisible IDs return 404 resource_not_found. Never recreate a supplied old ID. Other Senders' Pairings and the Receiver's shared credential/connection remain unaffected. Previously admitted Deliveries retain the original authorization/lifecycle rule. Ordinary logout and refresh-family replay revocation do not permanently close a registration.
 
@@ -242,7 +246,8 @@ IDs are opaque strings; callers do not infer identity or authority from them. Me
 | GET /v2/self/receivers | M | Own Receiver list, aliases and presence |
 | PATCH /v2/self/pairings/{id} | M | Rename own association alias |
 | DELETE /v2/self/pairings/{id} | M | Remove own association only |
-| POST /v1/devices/{id}/revoke | M plus fresh WeChat or QQ proof | Account-owner security revocation |
+| POST /v2/auth/owner/init | M | Start a five-minute challenge for the confirmed operation and device |
+| POST /v2/devices/{id}/revoke | M plus fresh Casdoor proof | Permanently revoke one owned device |
 | POST /v2/pairing-sessions | none for new/recovery; R for add_sender | Create a mode-fixed restricted 5-minute context |
 | POST /v2/pairing-sessions/{id}/authorize | M; fresh WeChat or QQ proof for recovery | Confirm owner; reserve capacity only for a new distinct Pairing |
 | POST /v2/pairing-sessions/{id}/complete | M or B for its side | Report mode-specific key confirmation; activate Pairing only for new/add |
@@ -278,7 +283,8 @@ The [historical v1 model credential fixture](../../test/fixtures/contract/http/h
 | GET /v2/self/receivers | No body | 200 {items: ReceiverAssociation[]} |
 | PATCH /v2/self/pairings/{id} | alias string | 200 ReceiverAssociation with the updated own alias |
 | DELETE /v2/self/pairings/{id} | No body | 204; remove only the current Sender's association |
-| POST /v1/devices/{id}/revoke | exactly one of wechatCode or qqCode for fresh same-Account owner verification | 204; apply the device-specific security-revocation lifecycle |
+| POST /v2/auth/owner/init | `operation: revoke_device` and `deviceId` | 200 LoginChallenge |
+| POST /v2/devices/{id}/revoke | `contextId` and signed `idToken` | 204 after device-specific cleanup and proof consumption |
 | POST /v2/pairing-sessions | mode; existing receiverId for add_sender/recover_receiver | 201 {session: PairingSessionView, pairingToken, pairingTokenExpiresAt}; new_receiver allocates receiverId, add_sender also authenticates existing R |
 | POST /v2/pairing-sessions/{id}/authorize | Optional own alias; recovery also requires exactly one of wechatCode or qqCode | 200 PairingSessionView after owner/capacity checks; repeated confirmation by the same Sender returns the same authorized session |
 | POST /v2/pairing-sessions/{id}/complete | keyConfirmation: confirmed; recovery may instead report not_available; Windows recovery also reports retainedPairingIds | 200 PairingSessionView; derive the reporting side from M/B and apply mode-specific completion |

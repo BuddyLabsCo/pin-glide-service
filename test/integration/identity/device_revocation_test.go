@@ -1,8 +1,8 @@
 //go:build integration
 
 // Owner security revocation is exercised the way an Account owner experiences
-// it: one HTTP request over the composed service, a disposable real PostgreSQL
-// holding the shipped schema, and the faked WeChat boundary.
+// it: HTTP requests against the composed service, disposable PostgreSQL and signed
+// tokens from a synthetic Casdoor instance.
 package identity_test
 
 import (
@@ -18,14 +18,15 @@ import (
 	"testing"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
 // revocationPath is the implemented owner security revocation operation.
-const revocationPath = "/v1/devices/"
+const revocationPath = "/v2/devices/"
 
 // deviceRevocationFixturePath is the accepted owner revocation contract,
 // relative to this package.
-const deviceRevocationFixturePath = "../../fixtures/contract/http/device_revocation_v1.json"
+const deviceRevocationFixturePath = "../../fixtures/contract/http/device_revocation_v2.json"
 
 // deviceRevocationFixture is the accepted contract of owner revocation. Every
 // failure status lists the codes the accepted contract defines for it.
@@ -133,17 +134,17 @@ func readDeviceRevocationFixture(t *testing.T) deviceRevocationFixture {
 // never be restored, while a login without it registers a new installation.
 func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 	environment := startLogin(t)
-	for _, openID := range []string{"revoked", "sharing"} {
+	for _, openID := range []string{"revoked", "foreign"} {
 		environment.provider.Accept("code-"+openID, identity.Identity{AppID: "wx-app", OpenID: "openid-" + openID})
 	}
 	revoked := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoked"}`)
-	sharing := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-sharing"}`)
+	sharing := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoked"}`)
+	foreign := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-foreign"}`)
 	environment.seedPairing(t, "receiver-revoke", "pairing-revoked", revoked.SenderID)
 	environment.seedPairing(t, "receiver-revoke", "pairing-sharing", sharing.SenderID)
 
-	environment.provider.Accept("code-revoke-owner", identity.Identity{AppID: "wx-app", OpenID: "openid-revoked"})
-	revokeOK(t, environment, revoked.SenderID, revoked.UserSession.Token,
-		`{"wechatCode":"code-revoke-owner"}`)
+	revokeOK(t, environment, revoked.SenderID, sharing.UserSession.Token,
+		environment.ownerProof(t, sharing.UserSession.Token, revoked.SenderID, "openid-revoked"))
 
 	// Every credential of the closed registration reports revocation rather
 	// than an unknown value.
@@ -188,7 +189,7 @@ func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 	environment.provider.Accept("code-revoke-again", identity.Identity{AppID: "wx-app", OpenID: "openid-revoked"})
 	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-again","senderId":"`+revoked.SenderID+`"}`, http.StatusConflict)
 	if recreated := environment.count(t, `SELECT count(*) FROM pin_glide.identity_sender_registrations
-		WHERE account_id = $1`, revoked.AccountID); recreated != 1 {
+		WHERE account_id = $1`, revoked.AccountID); recreated != 2 {
 		t.Errorf("a refused restore changed the Account's registrations: %d rows", recreated)
 	}
 
@@ -203,73 +204,16 @@ func TestOwnerRevocationClosesOnlyThatSenderRegistration(t *testing.T) {
 	// A live installation of the same Account learns that the registration it
 	// names is already closed instead of closing it twice, while another
 	// Account's view of the same ID stays invisible.
-	environment.provider.Accept("code-revoke-closed", identity.Identity{AppID: "wx-app", OpenID: "openid-revoked"})
 	revokeFails(t, environment, revoked.SenderID, registered.UserSession.Token,
-		`{"wechatCode":"code-revoke-closed"}`, http.StatusConflict, "device_registration_revoked")
-	revokeFails(t, environment, revoked.SenderID, sharing.UserSession.Token,
-		`{"wechatCode":"code-sharing"}`, http.StatusNotFound, "resource_not_found")
+		environment.ownerProof(t, registered.UserSession.Token, revoked.SenderID, "openid-revoked"), http.StatusConflict, "device_registration_revoked")
+	revokeFails(t, environment, revoked.SenderID, foreign.UserSession.Token,
+		environment.ownerProof(t, foreign.UserSession.Token, revoked.SenderID, "openid-foreign"), http.StatusNotFound, "resource_not_found")
 }
 
-// Owner revocation needs both halves of its authority: an owned registration
-// and fresh WeChat proof of the Account that owns it. An absent or unusable
-// management credential, a missing, unusable or foreign proof, an unknown
-// registration and another Account's registration all leave every registration
-// and association as they were.
-func TestOwnerRevocationRequiresAnOwnedRegistrationAndFreshSameAccountProof(t *testing.T) {
-	environment := startLogin(t)
-	environment.provider.Accept("code-owned", identity.Identity{AppID: "wx-app", OpenID: "openid-owned"})
-	environment.provider.Accept("code-foreign", identity.Identity{AppID: "wx-app", OpenID: "openid-foreign"})
-	owned := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-owned"}`)
-	foreign := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-foreign"}`)
-	environment.seedPairing(t, "receiver-owner", "pairing-owner", owned.SenderID)
-
-	environment.provider.Accept("code-owned-again", identity.Identity{AppID: "wx-app", OpenID: "openid-owned"})
-	environment.provider.Accept("code-foreign-again", identity.Identity{AppID: "wx-app", OpenID: "openid-foreign"})
-	environment.provider.Fail("code-broken", identity.ErrIdentityProvider)
-	environment.provider.Fail("code-invalid", identity.ErrWeChatAuthorizationInvalid)
-
-	// The management credential authorizes the request, so an absent or wrongly
-	// scoped one never reaches the owner proof.
-	revokeFails(t, environment, owned.SenderID, "", `{"wechatCode":"code-owned-again"}`,
-		http.StatusUnauthorized, "credential_missing")
-	revokeFails(t, environment, owned.SenderID, "credential-that-was-never-issued", `{"wechatCode":"code-owned-again"}`,
-		http.StatusUnauthorized, "credential_invalid")
-	revokeFails(t, environment, owned.SenderID, owned.Uploader.Token, `{"wechatCode":"code-owned-again"}`,
-		http.StatusUnauthorized, "credential_invalid")
-	environment.provider.Accept("code-owned-again", identity.Identity{AppID: "wx-app", OpenID: "openid-owned"})
-
-	// Fresh proof is mandatory and must name the Account that owns the
-	// registration; another Account's proof revokes nothing.
-	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token, `{}`,
-		http.StatusUnprocessableEntity, "validation_failed")
-	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-foreign-again"}`,
-		http.StatusForbidden, "fresh_identity_required")
-	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-invalid"}`,
-		http.StatusUnauthorized, "wechat_authorization_invalid")
-	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-broken"}`,
-		http.StatusBadGateway, "identity_provider_error")
-
-	// An unknown registration and another Account's registration stay
-	// indistinguishably invisible.
-	revokeFails(t, environment, "sender-that-never-existed", owned.UserSession.Token, `{"wechatCode":"code-owned-again"}`,
-		http.StatusNotFound, "resource_not_found")
-	revokeFails(t, environment, owned.SenderID, foreign.UserSession.Token, `{"wechatCode":"code-foreign-again"}`,
-		http.StatusNotFound, "resource_not_found")
-
-	authorizes(t, environment, owned.UserSession.Token, identity.ScopeUserSession)
-	authorizes(t, environment, foreign.UserSession.Token, identity.ScopeUserSession)
-	if state := environment.associationState(t, "pairing-owner"); state != "pending" {
-		t.Errorf("a refused revocation changed the association state to %q", state)
-	}
-
-	// An owned registration that is already closed reports its own permanent
-	// outcome instead of being closed twice, and its owner alone learns that.
-	environment.provider.Accept("code-owned-again", identity.Identity{AppID: "wx-app", OpenID: "openid-owned"})
-	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-owned-again"}`)
-	environment.provider.Accept("code-closed-again", identity.Identity{AppID: "wx-app", OpenID: "openid-owned"})
-	// The retained credential identifies the permanently closed registration.
-	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-closed-again"}`,
-		http.StatusConflict, "device_registration_revoked")
+func (e *loginEnvironment) ownerProof(t *testing.T, credential, deviceID, openID string) string {
+	t.Helper()
+	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	return harness.OwnerProof(t, e.service, e.casdoor, credential, deviceID, subject, nil)
 }
 
 // A revocation whose cleanup cannot commit reports the standard failure and
@@ -280,7 +224,7 @@ func TestOwnerRevocationRollsBackWhenCleanupCannotCommit(t *testing.T) {
 	environment.provider.Accept("code-revoke-rollback", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-rollback"})
 	owned := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-rollback"}`)
 	environment.seedPairing(t, "receiver-revoke-rollback", "pairing-revoke-rollback", owned.SenderID)
-	environment.provider.Accept("code-revoke-rollback-owner", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-rollback"})
+	body := environment.ownerProof(t, owned.UserSession.Token, owned.SenderID, "openid-revoke-rollback")
 
 	environment.exec(t, `CREATE FUNCTION pin_glide.identity_sender_registrations_test_reject_close() RETURNS trigger
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected registration close failure'; END $$`)
@@ -289,7 +233,7 @@ func TestOwnerRevocationRollsBackWhenCleanupCannotCommit(t *testing.T) {
 		FOR EACH ROW EXECUTE FUNCTION pin_glide.identity_sender_registrations_test_reject_close()`)
 
 	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token,
-		`{"wechatCode":"code-revoke-rollback-owner"}`, http.StatusServiceUnavailable, "service_unavailable")
+		body, http.StatusServiceUnavailable, "service_unavailable")
 	authorizes(t, environment, owned.UserSession.Token, identity.ScopeUserSession)
 	if state := environment.associationState(t, "pairing-revoke-rollback"); state != "pending" {
 		t.Errorf("a failed revocation changed the association state to %q", state)
@@ -298,7 +242,7 @@ func TestOwnerRevocationRollsBackWhenCleanupCannotCommit(t *testing.T) {
 	// close the registration on the retry instead of reporting it as closed.
 	environment.exec(t, `DROP TRIGGER trg_identity_sender_registrations_test_reject_close ON pin_glide.identity_sender_registrations`)
 	environment.exec(t, `DROP FUNCTION pin_glide.identity_sender_registrations_test_reject_close()`)
-	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-revoke-rollback-owner"}`)
+	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, body)
 	environment.provider.Accept("code-revoke-rollback-restore", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-rollback"})
 	environment.loginFails(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-rollback-restore","senderId":"`+owned.SenderID+`"}`,
 		http.StatusConflict)
@@ -312,14 +256,13 @@ func TestRevokedSenderCannotActOnItsOwnRegistration(t *testing.T) {
 	environment := startLogin(t)
 	environment.provider.Accept("code-revoke-quiet", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-quiet"})
 	owned := environment.loginOK(t, `{"deviceName":"Test Sender","wechatCode":"code-revoke-quiet"}`)
-	environment.provider.Accept("code-revoke-quiet-owner", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-quiet"})
-	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, `{"wechatCode":"code-revoke-quiet-owner"}`)
+	body := environment.ownerProof(t, owned.UserSession.Token, owned.SenderID, "openid-revoke-quiet")
+	revokeOK(t, environment, owned.SenderID, owned.UserSession.Token, body)
 
 	// The closed registration cannot act again: every credential it held is
 	// revoked with it.
-	environment.provider.Accept("code-revoke-quiet-again", identity.Identity{AppID: "wx-app", OpenID: "openid-revoke-quiet"})
 	revokeFails(t, environment, owned.SenderID, owned.UserSession.Token,
-		`{"wechatCode":"code-revoke-quiet-again"}`, http.StatusConflict, "device_registration_revoked")
+		body, http.StatusConflict, "device_registration_revoked")
 	// Registration closure wins over revocation, expiry and scope on every
 	// shared HTTP authentication path, including refresh-backed logout.
 	for _, expired := range []bool{false, true} {

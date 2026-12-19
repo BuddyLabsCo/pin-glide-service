@@ -52,16 +52,6 @@ type LogoutRequest struct {
 	RefreshToken string `json:"refreshToken,omitempty" minLength:"1" maxLength:"512" doc:"Renewal credential F; present exactly when the request carries no Authorization credential. switch_account always requires a management credential in the header instead"`
 }
 
-// WeChatProofRequest is the accepted POST /v1/devices/{id}/revoke body: fresh
-// identity authorization of the Account that owns the registration, which is
-// what makes this an owner action rather than an ordinary Sender one. Exactly
-// one provider field must be present. Its name is retained for the published v1
-// schema even though the body now supports either provider.
-type WeChatProofRequest struct {
-	WeChatCode string `json:"wechatCode,omitempty" maxLength:"512" doc:"Fresh single-use WeChat authorization code obtained by the Account owner"`
-	QQCode     string `json:"qqCode,omitempty" maxLength:"512" doc:"Fresh single-use QQ authorization code obtained by the Account owner"`
-}
-
 type loginOutput struct {
 	Body CredentialBundle
 }
@@ -78,11 +68,6 @@ type logoutInput struct {
 	// A pointer makes the whole body optional, so a Sender that holds a valid
 	// access credential sends none.
 	Body *LogoutRequest
-}
-
-type revokeDeviceInput struct {
-	ID   string `path:"id" maxLength:"128" doc:"Sender or Receiver registration ID (deviceId) to revoke permanently"`
-	Body WeChatProofRequest
 }
 
 // credentialBundle maps one issued family to the payload its holder receives.

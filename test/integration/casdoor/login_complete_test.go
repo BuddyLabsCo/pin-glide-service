@@ -41,7 +41,7 @@ func TestLoginCompleteConsumesOneProofAndIsolatesSubjects(t *testing.T) {
 
 	challenge := init()
 	request := httpidentity.LoginCompleteRequest{
-		ContextID: challenge.ContextID, IDToken: testSenderCodeExchange(t, fake.Server.Client(), challenge),
+		ContextID: challenge.ContextID, IDToken: testSenderCodeExchange(t, fake.Server.Client(), challenge, false),
 		DeviceName: "  Test 装置  ",
 	}
 	begin := time.Now()

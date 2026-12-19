@@ -17,17 +17,7 @@ func (e *environment) qqSender(t *testing.T, _ string, openID string) bundle {
 	return issued
 }
 
-func (e *environment) qqRevokeDevice(t *testing.T, deviceID, credential, code, openID string) (int, []byte) {
-	t.Helper()
-
-	e.qq.Accept(code, identity.Identity{AppID: "qq-app", OpenID: openID})
-	return e.post(t, "/v1/devices/"+deviceID+"/revoke",
-		`{"qqCode":"`+code+`"}`, credential)
-}
-
-// QQ owner proof drives recovery and both permanent device-revocation paths
-// through the same ownership and credential lifecycle as WeChat.
-func TestQQProofSupportsRecoveryAndPermanentDeviceRevocation(t *testing.T) {
+func TestQQProofSupportsRecovery(t *testing.T) {
 	environment := start(t)
 	owner := environment.qqSender(t, "qq-owner", "openid-qq-owner")
 	second := environment.qqSender(t, "qq-second", "openid-qq-owner")
@@ -62,40 +52,11 @@ func TestQQProofSupportsRecoveryAndPermanentDeviceRevocation(t *testing.T) {
 		t.Fatalf("QQ recovery redemption = %d %+v: %s", status, replacement, payload)
 	}
 
-	environment.qq.Accept("qq-revoke-owner-sender", identity.Identity{AppID: "qq-app", OpenID: "openid-qq-owner"})
-	status, payload = environment.post(t, "/v1/devices/"+owner.SenderID+"/revoke",
-		`{"qqCode":"qq-revoke-owner-sender"}`, second.UserSession.Token)
-	if status != http.StatusNoContent {
-		t.Fatalf("QQ Sender revocation status = %d, want 204: %s", status, payload)
-	}
-	request, err := http.NewRequest(http.MethodGet, environment.service.BaseURL+"/v2/self/receivers", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Authorization", "Bearer "+owner.UserSession.Token)
-	response, err := environment.service.Client.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	if status := response.StatusCode; status != http.StatusConflict {
-		t.Errorf("QQ-revoked Sender credential status = %d, want 409", status)
-	}
-
-	status, payload = environment.qqRevokeDevice(t, association.ReceiverID,
-		second.UserSession.Token, "qq-revoke-receiver", "openid-qq-owner")
-	if status != http.StatusNoContent {
-		t.Fatalf("QQ Receiver revocation status = %d, want 204: %s", status, payload)
-	}
-	if count := environment.count(t, `SELECT count(*) FROM pin_glide.identity_receiver_registrations
-		WHERE id = $1 AND state = 'revoked'`, association.ReceiverID); count != 1 {
-		t.Errorf("QQ revocation left %d revoked Receiver registrations", count)
-	}
 }
 
 // QQ proof names the same Account the management credential belongs to; a
 // foreign Account, rejected code or conflicting provider fields never reaches
-// a protected device.
+// a protected recovery session.
 func TestQQProofsRejectForeignAndConflictingIdentities(t *testing.T) {
 	environment := start(t)
 	owner := environment.qqSender(t, "qq-proof-owner", "openid-qq-proof-owner")
@@ -141,18 +102,6 @@ func TestQQProofsRejectForeignAndConflictingIdentities(t *testing.T) {
 		t.Errorf("invalid QQ recovery proof = %d, want 401: %s", status, payload)
 	} else if code := decodeProblem(t, payload).Code; code != "qq_authorization_invalid" {
 		t.Errorf("invalid QQ proof code = %q, want qq_authorization_invalid", code)
-	}
-
-	environment.qq.Accept("qq-foreign-revoke", identity.Identity{AppID: "qq-app", OpenID: "openid-qq-proof-foreign"})
-	status, payload = environment.post(t, "/v1/devices/"+association.ReceiverID+"/revoke",
-		`{"qqCode":"qq-foreign-revoke"}`, owner.UserSession.Token)
-	if status != http.StatusForbidden {
-		t.Errorf("revocation with another Account's QQ proof = %d, want 403: %s", status, payload)
-	}
-	status, payload = environment.post(t, "/v1/devices/"+association.ReceiverID+"/revoke",
-		`{"wechatCode":"wechat-proof","qqCode":"qq-foreign-revoke"}`, owner.UserSession.Token)
-	if status != http.StatusUnprocessableEntity {
-		t.Errorf("conflicting revocation proofs = %d, want 422: %s", status, payload)
 	}
 
 	if state := environment.associationOf(t, association.PairingID).state; state != "active" {

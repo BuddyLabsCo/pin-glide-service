@@ -64,7 +64,9 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	if status != http.StatusOK || len(associations) != 1 || associations[0].PairingID != ready.PairingID || associations[0].Presence != "offline" {
 		t.Fatalf("lookup/login changed Pairing or presence: %d %+v: %s", status, associations, payload)
 	}
-	status, payload = e.qqRevokeDevice(t, ready.ReceiverID, restored.UserSession.Token, "revoke", "owner")
+	subject := harness.FixtureSubject(string(identity.ProviderQQ), "qq-app", "owner")
+	proof := harness.OwnerProof(t, e.service, e.casdoor, restored.UserSession.Token, ready.ReceiverID, subject, nil)
+	status, payload = e.post(t, "/v2/devices/"+ready.ReceiverID+"/revoke", proof, restored.UserSession.Token)
 	if status != http.StatusNoContent {
 		t.Fatalf("revoke = %d: %s", status, payload)
 	}
@@ -98,7 +100,7 @@ func TestInactiveCasdoorAccountLosesAccessAndCanRestoreItsSender(t *testing.T) {
 	owner := e.sender(t, "owner", openID)
 	second := e.sender(t, "second", openID)
 	closed := e.sender(t, "closed", openID)
-	e.revokeDeviceOK(t, closed.SenderID, owner.UserSession.Token, "close-sender", openID)
+	e.revokeDeviceOK(t, closed.SenderID, owner.UserSession.Token, openID)
 	active, issued := e.paired(t, owner, "Retained Receiver")
 	secondPairing := e.attach(t, second, active.ReceiverID, issued.ReceiverToken)
 	connection := receiverConnected(t, e, issued.ReceiverToken)

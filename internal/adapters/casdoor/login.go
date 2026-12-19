@@ -56,9 +56,10 @@ func (v *LoginVerifier) VerifyLogin(ctx context.Context, rawToken, nonceDigest s
 	}
 	var claims jwt.Claims
 	var oidc struct {
-		Nonce     string `json:"nonce"`
-		TokenType string `json:"tokenType"`
-		Party     string `json:"azp"`
+		Nonce     string           `json:"nonce"`
+		AuthTime  *jwt.NumericDate `json:"auth_time"`
+		TokenType string           `json:"tokenType"`
+		Party     string           `json:"azp"`
 	}
 	now := time.Now()
 	if err := token.Claims(trusted, &claims, &oidc); err != nil ||
@@ -73,8 +74,13 @@ func (v *LoginVerifier) VerifyLogin(ctx context.Context, rawToken, nonceDigest s
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(nonceHash[:])), []byte(nonceDigest)) != 1 {
 		return proof, identity.ErrCredentialInvalid
 	}
+	var authenticatedAt time.Time
+	if oidc.AuthTime != nil && !oidc.AuthTime.Time().After(claims.IssuedAt.Time()) {
+		authenticatedAt = oidc.AuthTime.Time()
+	}
 	return identity.VerifiedLogin{
-		Issuer: claims.Issuer, Subject: strings.ToLower(claims.Subject), ExpiresAt: claims.Expiry.Time(),
+		AuthenticatedAt: authenticatedAt,
+		Issuer:          claims.Issuer, Subject: strings.ToLower(claims.Subject), ExpiresAt: claims.Expiry.Time(),
 	}, nil
 }
 

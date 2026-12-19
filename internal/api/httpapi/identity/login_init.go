@@ -40,9 +40,13 @@ func RegisterLoginInit(api huma.API, service *domain.Service, discovery domain.L
 			}
 			return nil, err
 		}
-		return &loginInitOutput{Body: protocol.LoginChallenge{
-			ContextID: challenge.ContextID, Nonce: challenge.Nonce, ExpiresAt: challenge.ExpiresAt,
-			Issuer: challenge.Issuer, ClientID: challenge.ClientID, DiscoveryURL: challenge.DiscoveryURL,
-		}}, nil
+		return loginChallengeOutput(challenge), nil
 	})
+}
+
+func loginChallengeOutput(challenge domain.LoginChallenge) *loginInitOutput {
+	return &loginInitOutput{Body: protocol.LoginChallenge{
+		ContextID: challenge.ContextID, Nonce: challenge.Nonce, ExpiresAt: challenge.ExpiresAt,
+		Issuer: challenge.Issuer, ClientID: challenge.ClientID, DiscoveryURL: challenge.DiscoveryURL,
+	}}
 }

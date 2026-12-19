@@ -1,3 +1,4 @@
+-- Expire both login and owner challenges in development snapshots.
 SECURITY LABEL FOR anon ON COLUMN pin_glide.identity_auth_contexts.nonce_digest
 IS 'MASKED WITH VALUE $$masked$$';
 

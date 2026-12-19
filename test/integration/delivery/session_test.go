@@ -247,10 +247,10 @@ func (e *environment) request(t *testing.T, method, path, body, credential strin
 func (e *environment) revoke(t *testing.T, sender bundle, receiverID, openID string) {
 	t.Helper()
 
-	code := "code-revoke-" + receiverID
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-	status, payload := e.request(t, http.MethodPost, "/v1/devices/"+receiverID+"/revoke",
-		`{"wechatCode":"`+code+`"}`, sender.UserSession.Token)
+	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	body := harness.OwnerProof(t, e.service, e.casdoor, sender.UserSession.Token, receiverID, subject, nil)
+	status, payload := e.request(t, http.MethodPost, "/v2/devices/"+receiverID+"/revoke",
+		body, sender.UserSession.Token)
 	if status != http.StatusNoContent {
 		t.Fatalf("revocation of %s = %d: %s", receiverID, status, payload)
 	}

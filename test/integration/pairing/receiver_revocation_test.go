@@ -11,33 +11,33 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"slices"
-	"strconv"
+
 	"testing"
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/identity"
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
 
 // revokeDevice posts one owner security revocation with the Sender management
 // credential that authorizes it and one fresh WeChat proof for the Account that
 // owns the named device.
-func (e *environment) revokeDevice(t *testing.T, deviceID, credential, code, openID string) (int, []byte) {
+func (e *environment) revokeDevice(t *testing.T, deviceID, credential, openID string) (int, []byte) {
 	t.Helper()
 
-	e.provider.Accept(code, identity.Identity{AppID: "wx-app", OpenID: openID})
-	return e.post(t, "/v1/devices/"+deviceID+"/revoke", `{"wechatCode":"`+code+`"}`, credential)
+	subject := harness.FixtureSubject(string(identity.ProviderWeChat), "wx-app", openID)
+	body := harness.OwnerProof(t, e.service, e.casdoor, credential, deviceID, subject, nil)
+	return e.post(t, "/v2/devices/"+deviceID+"/revoke", body, credential)
 }
 
 // revokeDeviceOK requires one accepted owner revocation: an empty 204 that
 // hands no credential to the caller.
-func (e *environment) revokeDeviceOK(t *testing.T, deviceID, credential, code, openID string) {
+func (e *environment) revokeDeviceOK(t *testing.T, deviceID, credential, openID string) {
 	t.Helper()
 
-	status, payload := e.revokeDevice(t, deviceID, credential, code, openID)
+	status, payload := e.revokeDevice(t, deviceID, credential, openID)
 	if status != http.StatusNoContent {
 		t.Fatalf("revocation of %s = %d, want 204: %s", deviceID, status, payload)
 	}
@@ -49,22 +49,6 @@ func (e *environment) revokeDeviceOK(t *testing.T, deviceID, credential, code, o
 // acceptedRevocationErrors reads the accepted owner revocation contract, so a
 // refusal this test expects is the one that contract defines for the operation
 // rather than a second copy of it.
-func acceptedRevocationErrors(t *testing.T) map[string][]string {
-	t.Helper()
-
-	contents, err := os.ReadFile("../../fixtures/contract/http/device_revocation_v1.json")
-	if err != nil {
-		t.Fatalf("read accepted revocation contract: %v", err)
-	}
-	var fixture struct {
-		Errors map[string][]string `json:"errors"`
-	}
-	if err := json.Unmarshal(contents, &fixture); err != nil {
-		t.Fatalf("decode accepted revocation contract: %v", err)
-	}
-	return fixture.Errors
-}
-
 // An Account owner revokes one Receiver for every Sender that shares it: the
 // registration, its credential, its grants and all of its Pairings go with one
 // commit, its committed connection reads device_revoked and then closes with
@@ -87,10 +71,32 @@ func TestOwnerRevocationClosesOneReceiverForEverySender(t *testing.T) {
 	receiverPresence(t, environment.service, revoked.ReceiverID, true, 5*time.Second)
 	receiverPresence(t, environment.service, kept.ReceiverID, true, 5*time.Second)
 
+	// Closing a Sender removes its Pairing without closing the Receiver shared
+	// by the two remaining Senders.
+	third := environment.sender(t, "third", "openid-revoke-owner")
+	thirdPairing := environment.attach(t, third, revoked.ReceiverID, issued.ReceiverToken)
+	pending, grant := environment.readySession(t, third)
+	environment.revokeDeviceOK(t, third.SenderID, second.UserSession.Token, "openid-revoke-owner")
+	var removed protocol.PairingRemoved
+	readFrame(t, held, &removed)
+	if removed.Type != "pairing_removed" || removed.PairingID != thirdPairing.PairingID ||
+		removed.SenderID != third.SenderID {
+		t.Fatalf("Sender revocation emitted unexpected control: %+v", removed)
+	}
+	if status, _, payload := environment.redeem(t, pending.SessionID, grant, "canceled-sender-grant", 0); status != http.StatusGone {
+		t.Fatalf("Sender grant redemption after revocation = %d, want 410: %s", status, payload)
+	}
+	receiverPresence(t, environment.service, revoked.ReceiverID, true, time.Second)
+
+	foreign := environment.sender(t, "foreign", "openid-revoke-foreign")
+	if status, payload := environment.revokeDevice(t, revoked.ReceiverID, foreign.UserSession.Token, "openid-revoke-foreign"); status != http.StatusNotFound {
+		t.Fatalf("foreign Receiver revocation = %d, want 404: %s", status, payload)
+	}
+
 	// The second installation's management credential together with fresh proof
 	// of the Account that owns both is what makes this an owner action.
 	environment.revokeDeviceOK(t, revoked.ReceiverID, second.UserSession.Token,
-		"code-revoke-owner", "openid-revoke-owner")
+		"openid-revoke-owner")
 
 	// The committed connection reads the adopted control, and the policy Close
 	// the revocation committed follows it.
@@ -128,7 +134,7 @@ func TestOwnerRevocationClosesOneReceiverForEverySender(t *testing.T) {
 	// Repeating the revocation reports the permanent closure instead of closing
 	// the registration a second time.
 	status, payload := environment.revokeDevice(t, revoked.ReceiverID, first.UserSession.Token,
-		"code-revoke-closed", "openid-revoke-owner")
+		"openid-revoke-owner")
 	if status != http.StatusConflict {
 		t.Fatalf("repeated revocation = %d, want 409: %s", status, payload)
 	}
@@ -175,111 +181,6 @@ func TestOwnerRevocationClosesOneReceiverForEverySender(t *testing.T) {
 	}
 }
 
-// Owner revocation of a Receiver needs both halves of its authority: a
-// management credential of the Account that owns the Receiver, and fresh WeChat
-// proof of that same Account. Every unusable half is refused without exposing
-// another Account's Receiver and without changing what the Receiver can still
-// do.
-func TestReceiverRevocationNeedsAnOwnedReceiverAndFreshSameAccountProof(t *testing.T) {
-	environment := start(t)
-	owner := environment.sender(t, "code-revoke-owned", "openid-revoke-owned")
-	foreign := environment.sender(t, "code-revoke-foreign", "openid-revoke-foreign")
-	held, issued := environment.paired(t, owner, "Phone")
-
-	environment.provider.Fail("code-revoke-invalid", identity.ErrWeChatAuthorizationInvalid)
-	environment.provider.Fail("code-revoke-broken", identity.ErrIdentityProvider)
-	accepted := acceptedRevocationErrors(t)
-
-	for _, refused := range []struct {
-		name       string
-		deviceID   string
-		credential string
-		code       string
-		openID     string
-		wantStatus int
-		wantCode   string
-	}{
-		{
-			name: "no management credential", deviceID: held.ReceiverID,
-			code: "code-revoke-owned", openID: "openid-revoke-owned",
-			wantStatus: http.StatusUnauthorized, wantCode: "credential_missing",
-		},
-		{
-			name: "unknown management credential", deviceID: held.ReceiverID,
-			credential: "credential-that-was-never-issued", code: "code-revoke-owned", openID: "openid-revoke-owned",
-			wantStatus: http.StatusUnauthorized, wantCode: "credential_invalid",
-		},
-		{
-			name: "upload credential instead of management", deviceID: held.ReceiverID,
-			credential: owner.Uploader.Token, code: "code-revoke-owned", openID: "openid-revoke-owned",
-			wantStatus: http.StatusUnauthorized, wantCode: "credential_invalid",
-		},
-		{
-			name: "no proof", deviceID: held.ReceiverID, credential: owner.UserSession.Token,
-			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_failed",
-		},
-		{
-			name: "proof of another Account", deviceID: held.ReceiverID, credential: owner.UserSession.Token,
-			code: "code-revoke-foreign", openID: "openid-revoke-foreign",
-			wantStatus: http.StatusForbidden, wantCode: "fresh_identity_required",
-		},
-		{
-			name: "proof the provider rejects", deviceID: held.ReceiverID, credential: owner.UserSession.Token,
-			code: "code-revoke-invalid", openID: "openid-revoke-owned",
-			wantStatus: http.StatusUnauthorized, wantCode: "wechat_authorization_invalid",
-		},
-		{
-			name: "provider failure", deviceID: held.ReceiverID, credential: owner.UserSession.Token,
-			code: "code-revoke-broken", openID: "openid-revoke-owned",
-			wantStatus: http.StatusBadGateway, wantCode: "identity_provider_error",
-		},
-		{
-			name: "unknown Receiver", deviceID: "receiver-that-never-existed",
-			credential: owner.UserSession.Token, code: "code-revoke-owned", openID: "openid-revoke-owned",
-			wantStatus: http.StatusNotFound, wantCode: "resource_not_found",
-		},
-		{
-			name: "another Account's Receiver", deviceID: held.ReceiverID,
-			credential: foreign.UserSession.Token, code: "code-revoke-foreign", openID: "openid-revoke-foreign",
-			wantStatus: http.StatusNotFound, wantCode: "resource_not_found",
-		},
-	} {
-		t.Run(refused.name, func(t *testing.T) {
-			if !slices.Contains(accepted[strconv.Itoa(refused.wantStatus)], refused.wantCode) {
-				t.Fatalf("the accepted contract defines no %s for status %d",
-					refused.wantCode, refused.wantStatus)
-			}
-			body := `{}`
-			if refused.code != "" {
-				body = `{"wechatCode":"` + refused.code + `"}`
-			}
-			environment.provider.Accept(refused.code, identity.Identity{AppID: "wx-app", OpenID: refused.openID})
-			status, payload := environment.post(t, "/v1/devices/"+refused.deviceID+"/revoke", body, refused.credential)
-			if status != refused.wantStatus {
-				t.Fatalf("revocation = %d, want %d: %s", status, refused.wantStatus, payload)
-			}
-			if code := decodeProblem(t, payload).Code; code != refused.wantCode {
-				t.Errorf("revocation code = %q, want %q", code, refused.wantCode)
-			}
-		})
-	}
-
-	// Nothing a refused attempt reached changed: the Receiver keeps its Pairing
-	// and its current credential, and that credential still opens its delivery
-	// connection.
-	if state := environment.associationOf(t, held.PairingID).state; state != "active" {
-		t.Errorf("the Receiver's association state = %q, want active", state)
-	}
-	if authorized, _ := environment.currentCredential(t, held.ReceiverID); authorized != 1 {
-		t.Errorf("the Receiver holds %d current credentials, want 1", authorized)
-	}
-	if closed := environment.count(t, `SELECT count(*) FROM pin_glide.identity_receiver_registrations
-		WHERE id = $1 AND state = 'active' AND revoked_at IS NULL`, held.ReceiverID); closed != 1 {
-		t.Errorf("a refused attempt closed the Receiver registration: %d active rows", closed)
-	}
-	receiverConnected(t, environment, issued.ReceiverToken)
-}
-
 // Revocation invalidates every grant one Receiver could still redeem: a grant
 // whose credential was already handed out, one still waiting for its first
 // redemption, and an owner-approved recovery. Each closes with the registration
@@ -307,11 +208,11 @@ func TestReceiverRevocationInvalidatesEveryOutstandingGrant(t *testing.T) {
 	environment.claimRecovery(t, recovery.SessionID, "code-revoke-grants-approval", "openid-revoke-grants", owner)
 
 	environment.revokeDeviceOK(t, issued.ReceiverID, owner.UserSession.Token,
-		"code-revoke-grants-issued", "openid-revoke-grants")
+		"openid-revoke-grants")
 	environment.revokeDeviceOK(t, pending.ReceiverID, owner.UserSession.Token,
-		"code-revoke-grants-pending", "openid-revoke-grants")
+		"openid-revoke-grants")
 	environment.revokeDeviceOK(t, recovered.ReceiverID, owner.UserSession.Token,
-		"code-revoke-grants-recovery", "openid-revoke-grants")
+		"openid-revoke-grants")
 
 	// The credential the closed Receiver had already handed out is revoked with
 	// the generation it belonged to, and the retransmission of its issuance
@@ -379,7 +280,7 @@ func TestReceiverRevocationSerializesWithRedemptionAndUpgrade(t *testing.T) {
 		redeemed <- redemption{status: status, issued: issued, body: payload}
 	}()
 	environment.revokeDeviceOK(t, redeeming.ReceiverID, owner.UserSession.Token,
-		"code-revoke-race-pending", "openid-revoke-race")
+		"openid-revoke-race")
 	race := <-redeemed
 	switch race.status {
 	case http.StatusOK:
@@ -412,7 +313,7 @@ func TestReceiverRevocationSerializesWithRedemptionAndUpgrade(t *testing.T) {
 		replaced <- redemption{status: status, issued: issued, body: payload}
 	}()
 	environment.revokeDeviceOK(t, recovered.ReceiverID, owner.UserSession.Token,
-		"code-revoke-race-recovery", "openid-revoke-race")
+		"openid-revoke-race")
 	race = <-replaced
 	switch race.status {
 	case http.StatusOK:
@@ -454,7 +355,7 @@ func TestReceiverRevocationSerializesWithRedemptionAndUpgrade(t *testing.T) {
 		upgraded <- result
 	}()
 	environment.revokeDeviceOK(t, association.ReceiverID, owner.UserSession.Token,
-		"code-revoke-race-upgrade", "openid-revoke-race")
+		"openid-revoke-race")
 	if committed := <-upgraded; committed.socket != nil {
 		// The upgrade committed before the closure, so the service ends the
 		// connection the revoked registration was holding.

@@ -26,7 +26,7 @@ func registerListSenders(api huma.API, service *domain.Service) {
 		Summary:     "List the Account's unrevoked Sender registrations",
 		Description: "Returns the complete list for the Account resolved from the current Sender management credential M, including the calling Sender and ordinary-logged-out registrations. Permanently revoked registrations are excluded. No Account selector, paging, search or filter parameters are supported. Ordered by createdAt descending, then senderId ascending. Active means unrevoked, not online, logged in or forwarding. " +
 			"U, R, F and restricted Pairing credentials do not authorize this operation. Failures report 401 for absent, unusable, wrongly scoped or expired M, 409 device_registration_revoked for a permanently closed acting Sender, and 503 service_unavailable for temporary storage failure. Listing makes no identity-provider call or credential, presence or revocation mutation. " +
-			"After a successful reload for the same Account, a missing selected Sender confirms revocation; a remaining target can be retried through POST /v1/devices/{id}/revoke with M and fresh matching owner proof. A failed list request establishes neither outcome.",
+			"After a successful reload for the same Account, a missing selected Sender confirms revocation; if the target remains, start a new owner challenge and retry POST /v2/devices/{id}/revoke. A failed list request establishes neither outcome.",
 		Errors:   []int{http.StatusUnauthorized, http.StatusConflict, http.StatusServiceUnavailable},
 		Security: []map[string][]string{{"bearerAuth": {}}},
 	}, func(ctx context.Context, _ *struct{}) (*sendersOutput, error) {

@@ -103,6 +103,7 @@ func newAPI(mux *http.ServeMux, dependencies Dependencies) huma.API {
 	registerSecuritySchemes(api)
 	registerHealth(api, dependencies.Database, dependencies.Logger)
 	identityapi.Register(api, dependencies.Identity, dependencies.Pairing)
+	identityapi.RegisterOwnerRevocation(api, dependencies.Identity, dependencies.Pairing, dependencies.LoginDiscovery, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx)
 	identityapi.RegisterLoginInit(api, dependencies.Identity, dependencies.LoginDiscovery, dependencies.Logger)
 	identityapi.RegisterLoginComplete(api, dependencies.Identity, dependencies.LoginVerifier, dependencies.Pairing.DisableAccountTx, dependencies.Logger)
 	modelapi.Register(api, dependencies.Model)
