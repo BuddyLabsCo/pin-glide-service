@@ -313,6 +313,46 @@ components:
         - messageId
         - deliveries
       type: object
+    ModelConfiguration:
+      additionalProperties: false
+      properties:
+        baseUrl:
+          type: string
+        model:
+          type: string
+        provider:
+          type: string
+        region:
+          type: string
+      required:
+        - provider
+        - region
+        - baseUrl
+        - model
+      type: object
+    ModelCredential:
+      additionalProperties: false
+      properties:
+        configuration:
+          $ref: "#/components/schemas/ModelConfiguration"
+        credential:
+          $ref: "#/components/schemas/ModelProviderKey"
+      required:
+        - credential
+        - configuration
+      type: object
+    ModelProviderKey:
+      additionalProperties: false
+      properties:
+        apiKey:
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+      required:
+        - apiKey
+        - expiresAt
+      type: object
     PairingAlias:
       additionalProperties: false
       properties:
@@ -826,40 +866,6 @@ paths:
       summary: Permanently revoke one owned Sender or Receiver registration
       tags:
         - identity
-  /v1/model/credentials:
-    post:
-      description: Model-key issuance is reserved for paired Receiver authorization. This release declines all requests before contacting Bailian. Sender management, upload and refresh credentials carry no model authority. An absent credential returns 401 credential_missing; a credential without model authority returns 401 credential_invalid. An expired management credential returns 401 credential_expired and a permanently closed Sender registration returns 409 device_registration_revoked.
-      operationId: PostModelCredentials
-      responses:
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Unauthorized
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Conflict
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Internal Server Error
-        "503":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-          description: Service Unavailable
-      security:
-        - bearerAuth: []
-      summary: Check access to temporary model credentials
-      tags:
-        - model
   /v1/self/account:
     get:
       description: Accepts a Sender M credential or an active current-generation Receiver R credential in the Bearer Authorization header. U, F and restricted Pairing credentials are not accepted. Resolves the Account entirely from the validated credential; no caller-selected Account ID is accepted. Returns accountId and the shared cached nickname/avatarUrl, with null display fields for Accounts without a cached profile, including existing WeChat Accounts. Reads never call QQ, refresh or write profiles, consume Receiver issuance grants, or change connections or presence, regardless of cache age. Only legacy Accounts can have stored display fields. Failures report 401 credential_missing, credential_invalid (including revoked or superseded R and wrong scopes), or credential_expired, 409 device_registration_revoked for a permanently revoked Sender, and 503 service_unavailable. Responses are never cacheable.
@@ -1218,6 +1224,52 @@ paths:
       summary: Read the retained metadata of one own Message
       tags:
         - delivery
+  /v2/model/credentials:
+    post:
+      description: Requires current Receiver credential R and an active authorized Pairing. Sender credentials M, U and F and Pairing Session credential B carry no model authority. Service requests a 600-second key and rechecks access after Bailian responds. The response includes the provider's actual expiry and the configuration used for issuance. Previously issued keys can remain valid until provider expiry. Credential refusals return 401 credential_missing, credential_invalid or credential_expired, or 409 device_registration_revoked for a permanently closed Sender. Failures return 502 model_provider_error or 503 model_configuration_unavailable or service_unavailable.
+      operationId: PostModelCredentials
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCredential"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Gateway
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Issue a temporary model credential
+      tags:
+        - model
   /v2/pairing-sessions:
     post:
       description: Creates one mode-fixed session that lives five minutes and hands its restricted credential only to the Receiver-side peer. new_receiver allocates a Receiver. add_sender attaches one more Sender to the Receiver named by receiverId and authenticates with that Receiver's own current credential in the Authorization header; presenting it proves possession and consumes any issuance grant still outstanding, and it authorizes no other Receiver. recover_receiver acts on an existing Receiver and takes no credential at creation. The Sender that approves the session supplies its own authority when it claims the session. Failures report 401 credential_missing or credential_invalid for add_sender, 404 resource_not_found for an unavailable Receiver, 422 validation_failed for a mode and target that do not match, or 503 service_unavailable.

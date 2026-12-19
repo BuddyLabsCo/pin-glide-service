@@ -4,7 +4,7 @@ import {
 } from '../credentials/fixtures.mjs';
 import { runScenario } from '../harness/scenario.mjs';
 
-const credentialsPath = '/v1/model/credentials';
+const credentialsPath = '/v2/model/credentials';
 
 function credentialRefusal(session, label, scope, status, code) {
   return session.expectProblem(

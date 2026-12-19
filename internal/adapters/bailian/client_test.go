@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +111,7 @@ func TestTemporaryKeyMapsProviderAnswersToOutcomes(t *testing.T) {
 			if want := "/llm-workspace" + temporaryKeyPath; received.URL.Path != want {
 				t.Errorf("provider path = %s, want %s", received.URL.Path, want)
 			}
-			want := strconv.Itoa(int(model.TemporaryKeyLifetime.Seconds()))
+			const want = "600"
 			if lifetime := received.URL.Query().Get(temporaryKeyParameter); lifetime != want {
 				t.Errorf("requested lifetime = %q, want %s seconds", lifetime, want)
 			}
@@ -120,6 +119,24 @@ func TestTemporaryKeyMapsProviderAnswersToOutcomes(t *testing.T) {
 				t.Errorf("provider authorization = %q, want the configured parent key", authorization)
 			}
 		})
+	}
+}
+
+func TestTemporaryKeyStaysAtTheConfiguredEndpoint(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == temporaryKeyPath {
+			http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
+			return
+		}
+		t.Error("provider redirect received an issuance request")
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer provider.Close()
+
+	client := New("synthetic-parent-key")
+	client.endpoint = func(string) string { return provider.URL + temporaryKeyPath }
+	if _, err := client.TemporaryKey(t.Context(), "llm-workspace"); !errors.Is(err, model.ErrProvider) {
+		t.Fatalf("redirect returned %v, want a provider error", err)
 	}
 }
 
@@ -141,7 +158,7 @@ func TestTemporaryKeyTransportFailureDoesNotReportTheRequestURL(t *testing.T) {
 }
 
 // A provider that does not answer must fail the operation inside the adapter's
-// own deadline instead of holding the Sender's request open.
+// own deadline instead of holding the Receiver's request open.
 func TestTemporaryKeyFailsWhenTheProviderDoesNotAnswer(t *testing.T) {
 	provider := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		<-request.Context().Done()

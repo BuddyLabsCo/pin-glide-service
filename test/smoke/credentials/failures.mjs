@@ -89,7 +89,7 @@ export async function permanentAndFailureOutcomes(session) {
       'device_registration_revoked',
     ),
     model: await session.expectProblem(
-      { method: 'POST', path: '/v1/model/credentials', token: session.token('permanent', 'uploader') },
+      { method: 'POST', path: '/v2/model/credentials', token: session.token('permanent', 'uploader') },
       409,
       'device_registration_revoked',
     ),

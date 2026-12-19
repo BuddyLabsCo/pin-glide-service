@@ -30,7 +30,7 @@ test('the model smoke probe refuses Sender credentials and preserves the permane
   assert.equal(statements.length, 2);
   assert.match(statements[0], /expires_at/);
   assert.match(statements[1], /state = 'revoked'/);
-  const request = token => ({ method: 'POST', path: '/v1/model/credentials', token });
+  const request = token => ({ method: 'POST', path: '/v2/model/credentials', token });
   assert.deepEqual(requests, [
     [request('model-user_session'), 401, 'credential_invalid'],
     [request('model-uploader'), 401, 'credential_invalid'],

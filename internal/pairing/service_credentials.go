@@ -267,6 +267,15 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 	return issued, nil
 }
 
+// AuthorizePairedReceiver checks current Receiver and Pairing authority in
+// one snapshot without consuming an issuance grant or admitting a connection.
+func (s *Service) AuthorizePairedReceiver(ctx context.Context, token string) error {
+	if token == "" {
+		return ErrCredentialMissing
+	}
+	return storageError(authorizePairedReceiver(ctx, s.pool, digest(token)))
+}
+
 // AdmitReceiver authenticates one presented Receiver credential and commits
 // possession of the grant it still owes. Presentation of the current
 // generation is what consumes that grant; a superseded generation authorizes

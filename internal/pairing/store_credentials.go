@@ -173,6 +173,33 @@ func receiverCredentialByDigest(ctx context.Context, db qrm.Queryable, tokenDige
 		WHERE(table.IdentityReceiverCredentials.TokenDigest.EQ(postgres.String(tokenDigest))))
 }
 
+func authorizePairedReceiver(ctx context.Context, db *sql.DB, tokenDigest string) error {
+	var authorized int
+	err := db.QueryRowContext(ctx, `
+SELECT 1
+FROM pin_glide.identity_receiver_credentials AS credential
+JOIN pin_glide.identity_receiver_registrations AS receiver ON receiver.id = credential.receiver_id
+JOIN pin_glide.identity_accounts AS account ON account.id = receiver.account_id
+JOIN pin_glide.pairing_pairings AS pairing ON pairing.receiver_id = receiver.id
+JOIN pin_glide.identity_sender_registrations AS sender ON sender.id = pairing.sender_id
+WHERE credential.token_digest = $1
+  AND credential.revoked_at IS NULL
+  AND receiver.state = 'active'
+  AND account.disabled_at IS NULL
+  AND pairing.state = 'active'
+  AND sender.state = 'active'
+  AND sender.account_id = receiver.account_id
+  AND NOT EXISTS (
+      SELECT 1 FROM pin_glide.identity_receiver_credentials AS newer
+      WHERE newer.receiver_id = receiver.id AND newer.generation > credential.generation
+  )
+LIMIT 1`, tokenDigest).Scan(&authorized)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCredentialInvalid
+	}
+	return err
+}
+
 // lockCurrentReceiverCredential reads the Receiver's current generation for
 // the rest of the transaction. A superseded generation is not returned, so a
 // stale presentation cannot replace the working credential.

@@ -46,8 +46,13 @@ type Client struct {
 // the issued temporary key inherits exactly those permissions.
 func New(parentKey string) *Client {
 	return &Client{
-		parentKey:  parentKey,
-		httpClient: &http.Client{Timeout: timeout},
+		parentKey: parentKey,
+		httpClient: &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		endpoint: func(workspaceID string) string {
 			return model.Endpoint(workspaceID, temporaryKeyPath)
 		},
