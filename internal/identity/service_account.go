@@ -26,39 +26,31 @@ func (s *Service) OwnAccount(ctx context.Context, credential string, verifier Lo
 		return AccountProfile{}, ErrLoginIntegrationUnavailable
 	}
 
+	live, err := verifier.LookupProfile(ctx, account.issuer, account.subject)
+	if err != nil {
+		return AccountProfile{}, err
+	}
+	if live != nil {
+		return *live, nil
+	}
+
 	unlock := s.lockAccountStatus(account.subject)
 	defer unlock()
 	if err := s.resolveStatusNotification(ctx, account.issuer, account.subject); err != nil {
 		return AccountProfile{}, err
 	}
-	// Authority can change while this request waits behind another status lookup.
-	current, err := s.authorizeAccountRead(ctx, credential)
+	// Login or a Webhook may have restored the Account during the first lookup.
+	live, err = verifier.LookupProfile(ctx, account.issuer, account.subject)
 	if err != nil {
 		return AccountProfile{}, err
 	}
-	if current != account {
-		return AccountProfile{}, ErrCredentialInvalid
+	if live != nil {
+		return *live, nil
 	}
-
-	live, err := verifier.LookupProfile(ctx, account.issuer, account.subject)
-	if err != nil {
+	if err := s.disableAccount(ctx, account.issuer, account.subject, disable); err != nil {
 		return AccountProfile{}, err
 	}
-	if live == nil {
-		if err := s.disableAccount(ctx, account.issuer, account.subject, disable); err != nil {
-			return AccountProfile{}, err
-		}
-		return AccountProfile{}, ErrCredentialInvalid
-	}
-
-	current, err = s.authorizeAccountRead(ctx, credential)
-	if err != nil {
-		return AccountProfile{}, err
-	}
-	if current != account {
-		return AccountProfile{}, ErrCredentialInvalid
-	}
-	return *live, nil
+	return AccountProfile{}, ErrCredentialInvalid
 }
 
 func (s *Service) resolveStatusForCredential(ctx context.Context, credential string) error {
@@ -71,6 +63,9 @@ func (s *Service) resolveStatusForCredential(ctx context.Context, credential str
 	}
 	if err != nil {
 		return err
+	}
+	if _, pending := s.statusNotifications.Load(account.subject); !pending {
+		return nil
 	}
 	unlock := s.lockAccountStatus(account.subject)
 	defer unlock()

@@ -21,8 +21,32 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Account reads accept current R without proving connection possession. A
-// redemption retry must still work, and the replaced R must lose read access.
+func TestOwnAccountReadsProceedIndependently(t *testing.T) {
+	e := start(t)
+	owner := e.sender(t, "", "concurrent-profile")
+	observed, release := e.casdoor.PauseNextStatusLookup()
+	defer release()
+	first := e.requestAsync(t.Context(), http.MethodGet, "/v2/self/account", "", owner.UserSession.Token)
+	select {
+	case <-observed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first profile request did not reach Casdoor")
+	}
+
+	before := e.casdoor.StatusLookups.Load()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	status, body, err := e.doRequest(ctx, http.MethodGet, "/v2/self/account", "", owner.UserSession.Token)
+	requireResponse(t, "second profile while first lookup is paused", blockedResponse{status, body, err}, http.StatusOK, "")
+	if e.casdoor.StatusLookups.Load() != before+1 {
+		t.Fatal("second profile read did not perform a live Casdoor lookup")
+	}
+	release()
+	requireResponse(t, "first profile", <-first, http.StatusOK, "")
+}
+
+// Account reads authorize current R before looking up the profile. A redemption
+// retry must still work, and the replaced R must lose access to future reads.
 func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	var logs bytes.Buffer
 	e := startWithLogger(t, observability.NewLogger(&logs, "integration"))
@@ -40,20 +64,13 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	assertAccount(t, e, foreign.UserSession.Token, foreignSubject)
 	before := e.casdoor.StatusLookups.Load()
 	assertAccountRejected(t, e, restricted)
-	if e.casdoor.StatusLookups.Load() != before {
-		t.Fatal("restricted credential reached Casdoor")
-	}
+	assertNoAccountLookup(t, e, before)
 
 	marker := "delayed-profile-" + rand.Text()
 	e.casdoor.Profile.Store(map[string]any{"displayName": marker})
 	observed, release := e.casdoor.PauseNextStatusLookup()
 	defer release()
-	pending := make(chan blockedResponse, 1)
-	ctx := t.Context()
-	go func() {
-		status, payload, err := e.doRequest(ctx, http.MethodGet, "/v2/self/account", "", issued.ReceiverToken)
-		pending <- blockedResponse{status, payload, err}
-	}()
+	pending := e.requestAsync(t.Context(), http.MethodGet, "/v2/self/account", "", issued.ReceiverToken)
 	select {
 	case <-observed:
 	case <-time.After(2 * time.Second):
@@ -66,19 +83,20 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	}
 	release()
 	delayed := <-pending
-	requireResponse(t, "profile after Receiver credential replacement", delayed, http.StatusUnauthorized, "credential_invalid")
-	if bytes.Contains(delayed.body, []byte(marker)) || bytes.Contains(delayed.body, []byte(ownerSubject)) {
-		t.Fatal("superseded Receiver received profile data")
+	requireResponse(t, "profile authorized before Receiver credential replacement", delayed, http.StatusOK, "")
+	var profile httpidentity.AccountProfile
+	if err := json.Unmarshal(delayed.body, &profile); err != nil || profile.Subject != ownerSubject ||
+		profile.Name == nil || *profile.Name != marker {
+		t.Fatalf("delayed Receiver profile = %s, error %v", delayed.body, err)
 	}
 	if e.count(t, `SELECT count(*) FROM pin_glide.identity_accounts a WHERE strpos(to_jsonb(a)::text, $1) > 0`, marker) != 0 {
 		t.Error("Account storage retained the delayed profile")
 	}
 	e.casdoor.Profile.Store(map[string]any{})
 	before = e.casdoor.StatusLookups.Load()
-	assertAccountRejected(t, e, issued.ReceiverToken)
-	if e.casdoor.StatusLookups.Load() != before {
-		t.Fatal("superseded credential reached Casdoor")
-	}
+	response, rejected := e.requestResponse(t, http.MethodGet, "/v2/self/account", "", issued.ReceiverToken)
+	requireResponse(t, "profile requested after Receiver credential replacement", blockedResponse{status: response.StatusCode, body: rejected}, http.StatusUnauthorized, "credential_invalid")
+	assertNoAccountLookup(t, e, before)
 	assertAccount(t, e, replacement.ReceiverToken, ownerSubject)
 	status, payload = e.post(t, "/v2/messages", `{"messageId":"receiver-cannot-upload","items":[]}`, replacement.ReceiverToken)
 	if status != http.StatusUnauthorized || decodeProblem(t, payload).Code != "credential_invalid" {
@@ -90,7 +108,9 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	if restored.AccountID != owner.AccountID || restored.SenderID != owner.SenderID {
 		t.Fatal("restore replaced device identity")
 	}
+	before = e.casdoor.StatusLookups.Load()
 	assertAccountRejected(t, e, owner.UserSession.Token)
+	assertNoAccountLookup(t, e, before)
 	assertAccount(t, e, replacement.ReceiverToken, ownerSubject)
 	assertAccount(t, e, restored.UserSession.Token, ownerSubject)
 	status, associations, payload := e.listOwnReceivers(t, restored.UserSession.Token)
@@ -103,8 +123,17 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	if status != http.StatusNoContent {
 		t.Fatalf("revoke = %d: %s", status, payload)
 	}
+	before = e.casdoor.StatusLookups.Load()
 	assertAccountRejected(t, e, replacement.ReceiverToken)
-	assertProfileAbsentFromDiagnostics(t, e, &logs, decodeProblem(t, delayed.body).RequestID, marker)
+	assertNoAccountLookup(t, e, before)
+	assertProfileAbsentFromDiagnostics(t, e, &logs, response.Header.Get(observability.RequestIDHeader), marker)
+}
+
+func assertNoAccountLookup(t *testing.T, e *environment, before int32) {
+	t.Helper()
+	if e.casdoor.StatusLookups.Load() != before {
+		t.Fatal("rejected credential reached Casdoor")
+	}
 }
 
 func assertProfileAbsentFromDiagnostics(t *testing.T, e *environment, logs *bytes.Buffer, requestID, marker string) {
