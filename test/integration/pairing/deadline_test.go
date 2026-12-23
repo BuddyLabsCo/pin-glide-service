@@ -263,9 +263,13 @@ func backendPID(t *testing.T, tx *sql.Tx) int {
 }
 
 func (e *environment) postAsync(ctx context.Context, path, body, credential string) <-chan blockedResponse {
+	return e.requestAsync(ctx, http.MethodPost, path, body, credential)
+}
+
+func (e *environment) requestAsync(ctx context.Context, method, path, body, credential string) <-chan blockedResponse {
 	response := make(chan blockedResponse, 1)
 	go func() {
-		status, payload, err := e.doRequest(ctx, http.MethodPost, path, body, credential)
+		status, payload, err := e.doRequest(ctx, method, path, body, credential)
 		response <- blockedResponse{status, payload, err}
 	}()
 	return response

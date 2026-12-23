@@ -182,6 +182,50 @@ func TestOlderActiveLookupCannotReverseNewerDisablement(t *testing.T) {
 	}
 }
 
+func TestDelayedInactiveProfilePreservesReactivatedAccount(t *testing.T) {
+	e := start(t)
+	const openID = "reactivated-during-profile"
+	subject := harness.FixtureSubject(openID)
+	owner := e.sender(t, "", openID)
+	pairing, issued := e.paired(t, owner, "Retained Receiver")
+	original := receiverConnected(t, e, issued.ReceiverToken)
+	inactiveProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
+
+	e.casdoor.StatusFault.Store("disabled")
+	delayed, release := e.pauseAccountLookup(t, owner.UserSession.Token)
+
+	status, body := e.post(t, harness.LoginPath, inactiveProof, "")
+	requireResponse(t, "login while inactive", blockedResponse{status: status, body: body}, http.StatusUnauthorized, "credential_invalid")
+	requireClose(t, original, websocket.StatusPolicyViolation)
+	e.casdoor.StatusFault.Store("")
+	restored := restoreSenderWithPairing(t, e, subject, owner, pairing)
+	recovery, restricted := e.approvedRecovery(t, restored, pairing.ReceiverID, openID, pairing.PairingID)
+	status, successor, body := e.redeem(t, recovery.SessionID, restricted, "reactivated-receiver", 0)
+	if status != http.StatusOK || successor.ReceiverID != pairing.ReceiverID {
+		t.Fatalf("recovery did not restore the saved Receiver: %d %s", status, body)
+	}
+	receiverConnected(t, e, successor.ReceiverToken)
+	receiverPresence(t, e.service, pairing.ReceiverID, true, 2*time.Second)
+
+	const latestName = "Reactivated profile"
+	e.casdoor.Profile.Store(map[string]any{"displayName": latestName})
+	release()
+	result := <-delayed
+	requireResponse(t, "profile after Account reactivation", result, http.StatusOK, "")
+	var profile httpidentity.AccountProfile
+	if err := json.Unmarshal(result.body, &profile); err != nil || profile.Subject != subject ||
+		profile.Name == nil || *profile.Name != latestName {
+		t.Fatalf("reactivated profile = %s, error %v", result.body, err)
+	}
+	assertAccount(t, e, restored.UserSession.Token, subject)
+	assertAccount(t, e, successor.ReceiverToken, subject)
+	assertAccountRejected(t, e, owner.UserSession.Token)
+	assertAccountRejected(t, e, issued.ReceiverToken)
+	if !e.service.Presence.State(pairing.ReceiverID).Online {
+		t.Fatal("delayed inactivity disconnected the replacement Receiver")
+	}
+}
+
 func renewStatusRaceSender(t *testing.T, e *environment, credential string) (int, []byte) {
 	t.Helper()
 	body, err := json.Marshal(httpidentity.RefreshRequest{RefreshToken: credential, OperationID: "racing-renewal"})

@@ -33,8 +33,8 @@ func RegisterOwnAccount(api huma.API, service *domain.Service, verifier domain.L
 		Path:        "/v2/self/account",
 		Summary:     "Read the authenticated device's own Account",
 		Description: "Accepts a Sender M credential or an active current-generation Receiver R credential. Rejects U, F and restricted Pairing credentials before lookup. " +
-			"Derives the verified subject from the credential and checks it live in the configured Casdoor Organization. Rechecks authority before returning the profile. " +
-			"Unavailable optional fields are null. An inconclusive lookup returns 503. Confirmed inactivity revokes Account access. " +
+			"Authorizes the request once before looking up the verified subject live in the configured Casdoor Organization. " +
+			"Unavailable optional fields are null. An inconclusive lookup returns 503. The Service confirms inactivity with a second lookup before revoking Account access. " +
 			"Responses are never cached. Successful reads do not consume Receiver issuance grants or change Receiver Presence.\n\n" +
 			"- **401** `credential_missing` for an absent credential, `credential_invalid` for an unusable credential or confirmed Account inactivity, or `credential_expired` for an expired credential.\n" +
 			"- **409** `device_registration_revoked` for a permanently revoked Sender registration.\n" +
