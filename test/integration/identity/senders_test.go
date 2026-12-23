@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/BuddyLabsCo/pin-glide-service/internal/observability"
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
@@ -148,7 +150,9 @@ func assertSenderItems(t *testing.T, payload map[string]any, actorID, name strin
 // Inventory uses management authority only, including the existing permanent
 // registration-revocation precedence over credential scope and expiry.
 func TestSenderInventoryRequiresCurrentManagementCredential(t *testing.T) {
-	environment := startLogin(t)
+	postgres := harness.StartPostgres(t)
+	postgres.ApplySchema(t, "pin_glide")
+	environment := startLoginWith(t, postgres.DSN, observability.NewLogger(os.Stderr, "integration"))
 	environment.subjects["owner"] = "owner"
 	actor := environment.loginOK(t, `{"testIdentity":"owner","deviceName":"Actor"}`)
 	status, payload, _ := post(t, environment, "/v2/pairing-sessions", `{"mode":"new_receiver"}`)
@@ -181,7 +185,7 @@ func TestSenderInventoryRequiresCurrentManagementCredential(t *testing.T) {
 			t.Errorf("revoked actor: %d %v", status, body)
 		}
 	}
-	if err := environment.postgres.Stop(); err != nil {
+	if err := postgres.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	status, body = environment.senderInventory(t, actor.UserSession.Token)

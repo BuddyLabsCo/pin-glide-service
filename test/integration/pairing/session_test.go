@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,12 @@ import (
 	"github.com/coder/websocket"
 )
 
+var databases harness.Databases
+
+func TestMain(m *testing.M) {
+	os.Exit(databases.Run(m))
+}
+
 // environment is one composed service with its disposable database, a mocked
 // Casdoor boundary and registered Senders.
 type environment struct {
@@ -35,29 +42,17 @@ type environment struct {
 	databaseURL string
 
 	pool *sql.DB
-	// postgres is the disposable instance itself, which a test stopping the
-	// database deliberately owns before harness cleanup runs.
-	postgres *harness.Postgres
 }
 
 // start composes the service against the shipped schema.
 func start(t *testing.T) *environment {
 	t.Helper()
-	return startWithLogger(t, nil)
+	return startWithConnector(t, databases.New(t), nil, nil)
 }
 
-func startWithLogger(t *testing.T, logger *slog.Logger) *environment {
+func startWithConnector(t *testing.T, dsn string, logger *slog.Logger, wrap func(driver.Connector) driver.Connector) *environment {
 	t.Helper()
-	return startWithConnector(t, logger, nil)
-}
-
-func startWithConnector(t *testing.T, logger *slog.Logger, wrap func(driver.Connector) driver.Connector) *environment {
-	t.Helper()
-
-	postgres := harness.StartPostgres(t)
-	postgres.ApplySchema(t, "pin_glide")
-
-	pool, err := db.Open(context.Background(), postgres.DSN)
+	pool, err := db.Open(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("open disposable database: %v", err)
 	}
@@ -68,21 +63,9 @@ func startWithConnector(t *testing.T, logger *slog.Logger, wrap func(driver.Conn
 	casdoor.Configure(t, &deps)
 	return &environment{
 		casdoor:     casdoor,
-		service:     harness.StartServiceWithDatabaseConnector(t, postgres.DSN, deps, wrap),
-		databaseURL: postgres.DSN,
-
-		pool:     pool,
-		postgres: postgres,
-	}
-}
-
-// stopDatabase removes the disposable instance the composed service uses, so a
-// test observes how the service reports storage that stopped answering.
-func (e *environment) stopDatabase(t *testing.T) {
-	t.Helper()
-
-	if err := e.postgres.Stop(); err != nil {
-		t.Fatalf("stop disposable database: %v", err)
+		service:     harness.StartServiceWithDatabaseConnector(t, dsn, deps, wrap),
+		databaseURL: dsn,
+		pool:        pool,
 	}
 }
 

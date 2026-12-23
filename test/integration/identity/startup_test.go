@@ -14,13 +14,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
 func TestAPIServiceStartsAndStopsWithPostgres(t *testing.T) {
-	postgres := harness.StartPostgres(t)
-	postgres.ApplySchema(t, "pin_glide")
+	dsn := databases.New(t)
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -38,7 +35,7 @@ func TestAPIServiceStartsAndStopsWithPostgres(t *testing.T) {
 	}
 
 	t.Setenv("PIN_GLIDE_ENV", "production")
-	t.Setenv("PIN_GLIDE_DATABASE_URL", postgres.DSN)
+	t.Setenv("PIN_GLIDE_DATABASE_URL", dsn)
 	t.Setenv("PIN_GLIDE_API_ADDRESS", "127.0.0.1:0")
 	t.Setenv("PIN_GLIDE_BAILIAN_API_KEY", "test-parent-key")
 

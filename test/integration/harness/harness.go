@@ -80,7 +80,7 @@ func repositoryRoot() (string, bool) {
 	return filepath.Clean(filepath.Join(filepath.Dir(source), "..", "..", "..")), true
 }
 
-// Postgres is a disposable PostgreSQL instance owned by one test.
+// Postgres is a disposable PostgreSQL instance owned by a test or suite.
 type Postgres struct {
 	DSN string
 
@@ -93,38 +93,46 @@ type Postgres struct {
 func StartPostgres(t *testing.T) *Postgres {
 	t.Helper()
 
+	postgres := &Postgres{}
+	t.Cleanup(func() {
+		if err := postgres.Stop(); err != nil {
+			t.Errorf("stop disposable PostgreSQL: %v", err)
+		}
+	})
+	postgres.start(t)
+	return postgres
+}
+
+func (p *Postgres) start(t *testing.T) {
+	defer recordDuration(&setupNanos, time.Now())
+	t.Helper()
+
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatalf("docker is required to start a disposable PostgreSQL instance: %v", err)
 	}
 
 	password := rand.Text()
-	container := dockerOutput(t, "run", "--rm", "--detach",
+	p.container = dockerOutput(t, "run", "--rm", "--detach",
 		"--publish", "127.0.0.1::5432",
 		"--env", "POSTGRES_USER="+postgresUser,
 		"--env", "POSTGRES_PASSWORD="+password,
 		"--env", "POSTGRES_DB="+postgresDBName,
 		postgresImage(t),
 	)
-	postgres := &Postgres{container: container}
-	t.Cleanup(func() {
-		if err := postgres.Stop(); err != nil {
-			t.Errorf("stop disposable PostgreSQL: %v", err)
-		}
-	})
-
-	postgres.DSN = fmt.Sprintf("postgres://%s:%s@127.0.0.1:%s/%s?sslmode=disable",
-		postgresUser, password, dockerPort(t, container), postgresDBName)
-	waitForPostgres(t, postgres.DSN)
-	return postgres
+	postgresStarts.Add(1)
+	p.DSN = fmt.Sprintf("postgres://%s:%s@127.0.0.1:%s/%s?sslmode=disable",
+		postgresUser, password, dockerPort(t, p.container), postgresDBName)
+	waitForPostgres(t, p.DSN)
 }
 
 // Stop removes the disposable container and its anonymous data volume. It is
 // safe to call more than once, so a test can stop the database deliberately and
 // still let cleanup run.
 func (p *Postgres) Stop() error {
-	if p.stopped {
+	if p.stopped || p.container == "" {
 		return nil
 	}
+	defer recordDuration(&cleanupNanos, time.Now())
 	p.stopped = true
 
 	command := exec.Command("docker", "rm", "--force", "--volumes", p.container)
@@ -138,6 +146,7 @@ func (p *Postgres) Stop() error {
 // psqldef the release process uses, so composed tests run against the shipped
 // structure instead of test-only objects.
 func (p *Postgres) ApplySchema(t *testing.T, target string) {
+	defer recordDuration(&setupNanos, time.Now())
 	t.Helper()
 
 	root, ok := repositoryRoot()

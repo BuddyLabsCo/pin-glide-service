@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BuddyLabsCo/pin-glide-service/internal/protocol"
+	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
 
@@ -169,14 +170,18 @@ func TestPairingChannelClosesOnABinaryFrame(t *testing.T) {
 // participant's authority, so the failure is reported on the still-usable
 // channel instead of ending it with the policy meaning.
 func TestPairingChannelReportsStorageFailureWithoutEndingTheChannel(t *testing.T) {
-	environment := start(t)
+	postgres := harness.StartPostgres(t)
+	postgres.ApplySchema(t, "pin_glide")
+	environment := startWithConnector(t, postgres.DSN, nil, nil)
 	sender := environment.sender(t, "code-pairing-storage", "openid-pairing-storage")
 	created, token := environment.createSession(t, "new_receiver", "", "")
 	environment.authorize(t, created.SessionID, "", sender.UserSession.Token)
 
 	socket := environment.dial(t, created.SessionID, token)
 	readInitialSnapshot(t, socket)
-	environment.stopDatabase(t)
+	if err := postgres.Stop(); err != nil {
+		t.Fatal(err)
+	}
 
 	writeFrame(t, socket, relayFrame(created.SessionID,
 		base64.StdEncoding.EncodeToString([]byte("while-storage-is-gone"))))

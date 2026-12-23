@@ -55,7 +55,7 @@ func (e *environment) pauseAccountLookup(t *testing.T, credential string) (<-cha
 // retry must still work, and the replaced R must lose access to future reads.
 func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 	var logs bytes.Buffer
-	e := startWithLogger(t, observability.NewLogger(&logs, "integration"))
+	e := startWithConnector(t, databases.New(t), observability.NewLogger(&logs, "integration"), nil)
 	owner := e.sender(t, "owner", "owner")
 	ownerSubject := harness.FixtureSubject("owner")
 	foreign := e.sender(t, "foreign", "foreign")

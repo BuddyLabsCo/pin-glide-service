@@ -18,7 +18,7 @@ import (
 
 func TestRecoveryApprovalClosesIssuedGrantAfterSenderDisconnect(t *testing.T) {
 	connector := &recoveryCommitConnector{committed: make(chan struct{})}
-	e := startWithConnector(t, nil, func(base driver.Connector) driver.Connector {
+	e := startWithConnector(t, databases.New(t), nil, func(base driver.Connector) driver.Connector {
 		connector.Connector = base
 		return connector
 	})

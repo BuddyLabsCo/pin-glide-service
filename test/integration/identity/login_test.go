@@ -26,6 +26,12 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 )
 
+var databases harness.Databases
+
+func TestMain(m *testing.M) {
+	os.Exit(databases.Run(m))
+}
+
 const loginPath = harness.LoginPath
 
 // fixturePath is the accepted login contract, relative to this package.
@@ -73,7 +79,6 @@ type problem struct {
 // a mocked Casdoor boundary.
 type loginEnvironment struct {
 	casdoor  *fakecasdoor.Fake
-	postgres *harness.Postgres
 	service  *harness.Service
 	subjects map[string]string
 	pool     *sql.DB
@@ -82,18 +87,14 @@ type loginEnvironment struct {
 // startLogin composes the service against the shipped identity schema.
 func startLogin(t *testing.T) *loginEnvironment {
 	t.Helper()
-	return startLoginWith(t, observability.NewLogger(os.Stderr, "integration"))
+	return startLoginWith(t, databases.New(t), observability.NewLogger(os.Stderr, "integration"))
 }
 
 // startLoginWith composes the same service with a caller-supplied logger, so a
 // test can assert which values reach service diagnostics.
-func startLoginWith(t *testing.T, logger *slog.Logger) *loginEnvironment {
+func startLoginWith(t *testing.T, dsn string, logger *slog.Logger) *loginEnvironment {
 	t.Helper()
-
-	postgres := harness.StartPostgres(t)
-	postgres.ApplySchema(t, "pin_glide")
-
-	pool, err := db.Open(context.Background(), postgres.DSN)
+	pool, err := db.Open(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("open disposable database: %v", err)
 	}
@@ -103,7 +104,7 @@ func startLoginWith(t *testing.T, logger *slog.Logger) *loginEnvironment {
 	deps := api.Dependencies{Logger: logger}
 	casdoor.Configure(t, &deps)
 	return &loginEnvironment{
-		casdoor: casdoor, postgres: postgres, service: harness.StartServiceWithDependencies(t, postgres.DSN, deps),
+		casdoor: casdoor, service: harness.StartServiceWithDependencies(t, dsn, deps),
 		pool: pool, subjects: make(map[string]string),
 	}
 }
