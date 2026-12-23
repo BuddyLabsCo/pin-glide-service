@@ -32,7 +32,7 @@ type SenderCredentials interface {
 	SenderOf(ctx context.Context, token string) (string, error)
 }
 
-// Register installs the Pairing Session operations.
+// Register installs the Pairing Session and association operations.
 func Register(api huma.API, handlers Handlers) {
 	registerCreate(api, handlers)
 	registerAuthorize(api, handlers)
@@ -40,6 +40,7 @@ func Register(api huma.API, handlers Handlers) {
 	registerRedeem(api, handlers)
 	registerCancel(api, handlers)
 	registerAssociations(api, handlers)
+	registerReceiverPairings(api, handlers)
 }
 
 // registerCreate installs POST /v2/pairing-sessions. The Receiver side creates

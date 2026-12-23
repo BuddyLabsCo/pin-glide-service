@@ -24,6 +24,20 @@ func (s *Service) Associations(ctx context.Context, senderID string) ([]Associat
 	return associations, nil
 }
 
+// ReceiverPairings reads one snapshot while holding the current R's authority.
+func (s *Service) ReceiverPairings(ctx context.Context, token string, now time.Time) ([]ReceiverPairing, error) {
+	var pairings []ReceiverPairing
+	_, err := s.admitReceiver(ctx, token, now, func(ctx context.Context, tx *sql.Tx, admitted ReceiverCredential) error {
+		var err error
+		pairings, err = activeReceiverPairings(ctx, tx, admitted.ReceiverID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pairings, nil
+}
+
 // RenameAssociation replaces the owning Sender's own alias for one of its
 // active associations and reports the association as it now is. A Pairing
 // that is unknown, belongs to another Sender, is still pending or was already

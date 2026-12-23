@@ -101,15 +101,15 @@ func (e *environment) readySession(t *testing.T, sender bundle) (sessionView, st
 	return ready, token
 }
 
-// postResponse issues one authenticated JSON request and returns its headers
+// requestResponse issues one authenticated JSON request and returns its headers
 // together with the body, so a response policy such as Cache-Control can be
 // asserted where it matters.
-func (e *environment) postResponse(t *testing.T, path, body, credential string) (*http.Response, []byte) {
+func (e *environment) requestResponse(t *testing.T, method, path, body, credential string) (*http.Response, []byte) {
 	t.Helper()
 
-	request, err := http.NewRequest(http.MethodPost, e.service.BaseURL+path, strings.NewReader(body))
+	request, err := http.NewRequestWithContext(t.Context(), method, e.service.BaseURL+path, strings.NewReader(body))
 	if err != nil {
-		t.Fatalf("build POST %s: %v", path, err)
+		t.Fatalf("build %s %s: %v", method, path, err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if credential != "" {
@@ -117,12 +117,12 @@ func (e *environment) postResponse(t *testing.T, path, body, credential string) 
 	}
 	response, err := e.service.Client.Do(request)
 	if err != nil {
-		t.Fatalf("POST %s: %v", path, err)
+		t.Fatalf("%s %s: %v", method, path, err)
 	}
 	payload, err := io.ReadAll(response.Body)
 	_ = response.Body.Close()
 	if err != nil {
-		t.Fatalf("read POST %s: %v", path, err)
+		t.Fatalf("read %s %s: %v", method, path, err)
 	}
 	return response, payload
 }
@@ -255,7 +255,7 @@ func TestCredentialReadyNotifiesOnlyTheReceiverAndRedemptionReturnsItOnce(t *tes
 		t.Errorf("session view leaked a Receiver credential: %s", payload)
 	}
 
-	response, payload := environment.postResponse(t,
+	response, payload := environment.requestResponse(t, http.MethodPost,
 		"/v2/pairing-sessions/"+created.SessionID+"/receiver-token",
 		`{"operationId":"op-redeem","attempt":0}`, token)
 	if response.StatusCode != http.StatusOK {

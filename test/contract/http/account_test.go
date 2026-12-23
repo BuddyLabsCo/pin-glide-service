@@ -15,7 +15,7 @@ func TestPublishedOwnAccountContract(t *testing.T) {
 	}](t, "self_account_v2.json")
 	description := published(t)
 	operation := operationOf(t, description, fixture.operationContract)
-	success := successSchemaOf(t, description, operation)
+	success := successSchemaOf(t, description, operation, fixture.Success.Status)
 	if success.name != fixture.Success.Schema || !slices.Equal(requiredFields(t, success.schema), fixture.Success.Required) || !slices.Equal(propertyFields(t, success.schema), fixture.Success.Required) {
 		t.Fatalf("Account success schema = %s %v", success.name, success.schema)
 	}

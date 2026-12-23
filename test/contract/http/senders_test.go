@@ -19,7 +19,7 @@ func TestPublishedHTTPDescriptionKeepsSenderInventoryContract(t *testing.T) {
 	}](t, "senders_v2.json")
 	description := published(t)
 	operation := operationOf(t, description, fixture.operationContract)
-	success := successSchemaOf(t, description, operation)
+	success := successSchemaOf(t, description, operation, fixture.Success.Status)
 	if success.name != fixture.Success.Schema {
 		t.Errorf("success=%s", success.name)
 	}

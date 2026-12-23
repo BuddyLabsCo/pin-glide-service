@@ -10,6 +10,7 @@ import (
 var httpInventory = []string{
 	"GET /health",
 	"GET /v2/messages/{messageId}",
+	"GET /v2/receiver/pairings",
 	"GET /v2/self/account",
 	"GET /v2/self/receivers",
 	"GET /v2/self/senders",
