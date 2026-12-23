@@ -227,7 +227,7 @@ func TestRefreshRollsBackIssuanceWhenStorageFails(t *testing.T) {
 // service diagnostics carry them.
 func TestRefreshKeepsCredentialsOutOfDiagnostics(t *testing.T) {
 	var diagnostics bytes.Buffer
-	environment := startLoginWith(t, observability.NewLogger(&diagnostics, "integration"))
+	environment := startLoginWith(t, databases.New(t), observability.NewLogger(&diagnostics, "integration"))
 	environment.subjects["code-diagnostics"] = "openid-diagnostics"
 	issued := environment.loginOK(t, `{"deviceName":"Test Sender","testIdentity":"code-diagnostics"}`)
 	rotated := refreshOK(t, environment, issued.Refresh.Token, "operation-diagnostics", 0)

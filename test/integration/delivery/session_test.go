@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,12 @@ import (
 	"github.com/BuddyLabsCo/pin-glide-service/test/integration/harness"
 	"github.com/coder/websocket"
 )
+
+var databases harness.Databases
+
+func TestMain(m *testing.M) {
+	os.Exit(databases.Run(m))
+}
 
 // The synthetic ciphertext of every test: a 12-byte nonce and 17 synthetic
 // bytes that the service accepts as the adopted profile without decrypting
@@ -43,7 +50,6 @@ type environment struct {
 	service *harness.Service
 
 	pool        *sql.DB
-	postgres    *harness.Postgres
 	databaseURL string
 	// channel is the live transport a test decides about, and delivery is the
 	// same domain service composed on it instead of on a Receiver connection.
@@ -57,10 +63,8 @@ type environment struct {
 func start(t *testing.T) *environment {
 	t.Helper()
 
-	postgres := harness.StartPostgres(t)
-	postgres.ApplySchema(t, "pin_glide")
-
-	pool, err := db.Open(context.Background(), postgres.DSN)
+	dsn := databases.New(t)
+	pool, err := db.Open(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("open disposable database: %v", err)
 	}
@@ -72,11 +76,10 @@ func start(t *testing.T) *environment {
 	casdoor.Configure(t, &deps)
 	return &environment{
 		casdoor: casdoor,
-		service: harness.StartServiceWithDependencies(t, postgres.DSN, deps),
+		service: harness.StartServiceWithDependencies(t, dsn, deps),
 
 		pool:        pool,
-		postgres:    postgres,
-		databaseURL: postgres.DSN,
+		databaseURL: dsn,
 		channel:     channel,
 		delivery: domain.NewService(pool, channel,
 			domain.NewAuthenticator(identity.NewService(pool))),

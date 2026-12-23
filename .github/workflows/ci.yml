@@ -90,8 +90,8 @@ jobs:
       - name: Fail on generated drift
         run: ./scripts/quality/check-generated.sh
 
-  test:
-    name: Test
+  test-core:
+    name: Test Core
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -119,20 +119,44 @@ jobs:
       - name: Run tests
         run: make test
 
-      - name: Test sign-in, Sender sessions, Account disablement, model authorization and retention
+      - name: Test sign-in, model authorization and retention
         run: |
           go test -tags=integration ./test/integration/casdoor ./test/integration/privacy
-          go test -tags=integration ./test/integration/identity
           go test -tags=integration ./test/integration/model
 
       - name: Test cached profile removal on upgrade
         run: go test -tags=integration ./test/integration/release -run '^TestAccountProfileSchemaUpgradePreservesIdentity$'
 
-      - name: Test Receiver Pairing and presence
-        run: go test -tags=integration ./test/integration/pairing
+  test-integration:
+    name: Test Integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
-      - name: Test Message Delivery and retained results
-        run: go test -tags=integration ./test/integration/delivery
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test Pairing, Delivery and Identity
+        run: >-
+          go test -count=1 -p 3 -v -tags=integration
+          ./test/integration/pairing ./test/integration/delivery ./test/integration/identity
+
+  test:
+    name: Test
+    needs: [test-core, test-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both test jobs to pass
+        run: |
+          test "${{ needs.test-core.result }}" = success
+          test "${{ needs.test-integration.result }}" = success
 
   build:
     name: Build and upload evidence
@@ -150,6 +174,7 @@ jobs:
           cache: true
 
       - name: Build
+        shell: bash
         run: |
           mkdir -p build-evidence
           {
