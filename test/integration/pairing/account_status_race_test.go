@@ -192,14 +192,7 @@ func TestDelayedInactiveProfilePreservesReactivatedAccount(t *testing.T) {
 	inactiveProof := harness.LoginBody(t, e.service, e.casdoor, subject, "Sender", &owner.SenderID)
 
 	e.casdoor.StatusFault.Store("disabled")
-	observed, release := e.casdoor.PauseNextStatusLookup()
-	defer release()
-	delayed := e.requestAsync(t.Context(), http.MethodGet, "/v2/self/account", "", owner.UserSession.Token)
-	select {
-	case <-observed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("profile request did not reach Casdoor")
-	}
+	delayed, release := e.pauseAccountLookup(t, owner.UserSession.Token)
 
 	status, body := e.post(t, harness.LoginPath, inactiveProof, "")
 	requireResponse(t, "login while inactive", blockedResponse{status: status, body: body}, http.StatusUnauthorized, "credential_invalid")

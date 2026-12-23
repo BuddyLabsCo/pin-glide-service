@@ -24,14 +24,7 @@ import (
 func TestOwnAccountReadsProceedIndependently(t *testing.T) {
 	e := start(t)
 	owner := e.sender(t, "", "concurrent-profile")
-	observed, release := e.casdoor.PauseNextStatusLookup()
-	defer release()
-	first := e.requestAsync(t.Context(), http.MethodGet, "/v2/self/account", "", owner.UserSession.Token)
-	select {
-	case <-observed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("first profile request did not reach Casdoor")
-	}
+	first, release := e.pauseAccountLookup(t, owner.UserSession.Token)
 
 	before := e.casdoor.StatusLookups.Load()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -43,6 +36,19 @@ func TestOwnAccountReadsProceedIndependently(t *testing.T) {
 	}
 	release()
 	requireResponse(t, "first profile", <-first, http.StatusOK, "")
+}
+
+func (e *environment) pauseAccountLookup(t *testing.T, credential string) (<-chan blockedResponse, func()) {
+	t.Helper()
+	observed, release := e.casdoor.PauseNextStatusLookup()
+	t.Cleanup(release)
+	response := e.requestAsync(t.Context(), http.MethodGet, "/v2/self/account", "", credential)
+	select {
+	case <-observed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("profile request did not reach Casdoor")
+	}
+	return response, release
 }
 
 // Account reads authorize current R before looking up the profile. A redemption
@@ -68,14 +74,7 @@ func TestAccountLookupPreservesReceiverGrantAndPairings(t *testing.T) {
 
 	marker := "delayed-profile-" + rand.Text()
 	e.casdoor.Profile.Store(map[string]any{"displayName": marker})
-	observed, release := e.casdoor.PauseNextStatusLookup()
-	defer release()
-	pending := e.requestAsync(t.Context(), http.MethodGet, "/v2/self/account", "", issued.ReceiverToken)
-	select {
-	case <-observed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Receiver's profile request did not reach Casdoor")
-	}
+	pending, release := e.pauseAccountLookup(t, issued.ReceiverToken)
 
 	status, replacement, payload := e.redeem(t, ready.SessionID, restricted, "account-grant", 1)
 	if status != http.StatusOK {
@@ -202,6 +201,33 @@ func TestOwnAccountPreservesAuthorityOnAmbiguousStatus(t *testing.T) {
 		t.Fatalf("Sender inventory after conflicting status = %d: %s", status, body)
 	}
 	assertAccount(t, e, issued.ReceiverToken, subject)
+}
+
+func TestOwnAccountPreservesAuthorityWhenInactivityCannotBeConfirmed(t *testing.T) {
+	e := start(t)
+	const openID = "inconclusive-inactivity"
+	subject := harness.FixtureSubject(openID)
+	owner := e.sender(t, "", openID)
+	pairing, issued := e.paired(t, owner, "Receiver")
+	receiverConnected(t, e, issued.ReceiverToken)
+	online := receiverPresence(t, e.service, pairing.ReceiverID, true, 2*time.Second)
+
+	before := e.casdoor.StatusLookups.Load()
+	e.casdoor.StatusFault.Store("disabled")
+	pending, release := e.pauseAccountLookup(t, issued.ReceiverToken)
+	e.casdoor.StatusFault.Store("unavailable")
+	release()
+	requireResponse(t, "profile with an unavailable inactivity confirmation", <-pending, http.StatusServiceUnavailable, "service_unavailable")
+	if lookups := e.casdoor.StatusLookups.Load() - before; lookups != 2 {
+		t.Fatalf("profile request made %d Casdoor lookups, want 2", lookups)
+	}
+
+	e.casdoor.StatusFault.Store("")
+	assertAccount(t, e, owner.UserSession.Token, subject)
+	assertAccount(t, e, issued.ReceiverToken, subject)
+	if state := e.service.Presence.State(pairing.ReceiverID); !state.Online || !state.StateChangedAt.Equal(online.StateChangedAt) {
+		t.Fatalf("Receiver Presence changed from %+v to %+v", online, state)
+	}
 }
 
 func TestOwnAccountAppliesConfirmedInactivity(t *testing.T) {
