@@ -265,7 +265,7 @@ func (s *Service) Redeem(ctx context.Context, request RedeemRequest, now time.Ti
 // AuthorizePairedReceiver commits credential possession only when an active
 // Pairing authorizes the Receiver.
 func (s *Service) AuthorizePairedReceiver(ctx context.Context, token string) error {
-	_, err := s.admitReceiver(ctx, token, time.Now().UTC(), true)
+	_, err := s.admitReceiver(ctx, token, time.Now().UTC(), authorizePairedReceiver)
 	return err
 }
 
@@ -275,10 +275,10 @@ func (s *Service) AuthorizePairedReceiver(ctx context.Context, token string) err
 // nothing. The two decisions share the Receiver's serialization boundary, so
 // redemption, recovery and admission cannot interleave.
 func (s *Service) AdmitReceiver(ctx context.Context, token string, now time.Time) (ReceiverCredential, error) {
-	return s.admitReceiver(ctx, token, now, false)
+	return s.admitReceiver(ctx, token, now, nil)
 }
 
-func (s *Service) admitReceiver(ctx context.Context, token string, now time.Time, requirePairing bool) (ReceiverCredential, error) {
+func (s *Service) admitReceiver(ctx context.Context, token string, now time.Time, work func(context.Context, *sql.Tx, ReceiverCredential) error) (ReceiverCredential, error) {
 	if token == "" {
 		return ReceiverCredential{}, ErrCredentialMissing
 	}
@@ -288,8 +288,8 @@ func (s *Service) admitReceiver(ctx context.Context, token string, now time.Time
 	err := s.inTransaction(ctx, func(tx *sql.Tx) error {
 		var err error
 		admitted, completed, err = admitReceiver(ctx, tx, token, now)
-		if err == nil && requirePairing {
-			err = authorizePairedReceiver(ctx, tx, admitted)
+		if err == nil && work != nil {
+			err = work(ctx, tx, admitted)
 		}
 		return err
 	})

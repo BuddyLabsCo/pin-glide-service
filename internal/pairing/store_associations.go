@@ -88,6 +88,27 @@ func activeAssociations(ctx context.Context, db qrm.Queryable, senderID string) 
 	return associations, nil
 }
 
+func activeReceiverPairings(ctx context.Context, tx *sql.Tx, receiverID string) ([]ReceiverPairing, error) {
+	pairings := table.PairingPairings
+	var rows []model.PairingPairings
+	err := pairings.
+		SELECT(pairings.ID, pairings.SenderID).
+		FROM(pairings).
+		WHERE(pairings.ReceiverID.EQ(postgres.String(receiverID)).
+			AND(pairings.State.EQ(enum.PairingState.Active))).
+		ORDER_BY(pairings.ID.ASC()).
+		QueryContext(ctx, tx, &rows)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]ReceiverPairing, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, ReceiverPairing{PairingID: row.ID, SenderID: row.SenderID})
+	}
+	return items, nil
+}
+
 // activeAssociation reads one Sender's own active association inside the
 // caller's transaction. Everything the caller may not act on reports the same
 // not-found outcome.

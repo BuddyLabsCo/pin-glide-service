@@ -126,6 +126,12 @@ type Association struct {
 	Alias      string
 }
 
+// ReceiverPairing identifies one active Pairing and the Sender that owns it.
+type ReceiverPairing struct {
+	PairingID string
+	SenderID  string
+}
+
 // Expired reports whether the session is past its absolute lifetime. The
 // stored state of an unclaimed session is not rewritten when it lapses.
 func (s Session) Expired(now time.Time) bool {

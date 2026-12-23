@@ -1,0 +1,19 @@
+{
+  "operationId": "GetReceiverPairings",
+  "path": "/v2/receiver/pairings",
+  "method": "get",
+  "success": {
+    "schema": "ReceiverPairingList",
+    "status": "200",
+    "required": ["items"]
+  },
+  "item": {
+    "schema": "ReceiverPairing",
+    "required": ["pairingId", "senderId"]
+  },
+  "errors": {
+    "401": ["credential_missing", "credential_invalid"],
+    "500": ["internal_error"],
+    "503": ["service_unavailable"]
+  }
+}
