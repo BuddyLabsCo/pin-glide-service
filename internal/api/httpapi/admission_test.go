@@ -30,7 +30,7 @@ func TestReceiverPairingsAdmissionRejectionPreventsCaching(t *testing.T) {
 	if problem.Code != protocol.ServiceUnavailable {
 		t.Errorf("problem code = %q, want %q", problem.Code, protocol.ServiceUnavailable)
 	}
-	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+	if got := response.Result().Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
