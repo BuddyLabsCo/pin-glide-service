@@ -59,9 +59,9 @@ func New(mux *http.ServeMux, dependencies Dependencies) (http.Handler, *Admissio
 
 	admission := NewAdmission()
 	handler := withFallback(mux)
-	handler = withNoStore(handler)
 	handler = withCredential(handler)
 	handler = withAdmission(handler, admission)
+	handler = withNoStore(handler)
 	handler = withAccessLog(handler, dependencies.Logger, diagnosticsOf(dependencies.Diagnostics))
 	handler = withRecovery(handler, dependencies.Logger)
 	handler = withRequestID(handler)

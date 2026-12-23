@@ -24,7 +24,7 @@ func TestPublishedHTTPDescriptionKeepsTheOwnAssociationContract(t *testing.T) {
 		Path:        "/v2/self/receivers",
 		Method:      "get",
 	})
-	listSuccess := successSchemaOf(t, description, list)
+	listSuccess := successSchemaOf(t, description, list, "200")
 	if listSuccess.name != "ReceiverList" {
 		t.Errorf("list success schema = %q, want ReceiverList", listSuccess.name)
 	}
@@ -91,14 +91,14 @@ type associationSuccess struct {
 	schema map[string]any
 }
 
-// successSchemaOf resolves one operation's 200 payload.
-func successSchemaOf(t *testing.T, description, operation map[string]any) associationSuccess {
+// successSchemaOf resolves one operation's payload at the expected status.
+func successSchemaOf(t *testing.T, description, operation map[string]any, status string) associationSuccess {
 	t.Helper()
 
 	responses := operation["responses"].(map[string]any)
-	success, ok := responses["200"].(map[string]any)
+	success, ok := responses[status].(map[string]any)
 	if !ok {
-		t.Fatalf("the published operation does not document a 200 success: %v", responses)
+		t.Fatalf("the published operation does not document success status %s: %v", status, responses)
 	}
 	content, ok := success["content"].(map[string]any)["application/json"].(map[string]any)
 	if !ok {
@@ -114,7 +114,7 @@ func successSchemaOf(t *testing.T, description, operation map[string]any) associ
 func assertAssociationSuccess(t *testing.T, description, operation map[string]any) {
 	t.Helper()
 
-	success := successSchemaOf(t, description, operation)
+	success := successSchemaOf(t, description, operation, "200")
 	if success.name != "ReceiverAssociation" {
 		t.Errorf("success schema = %q, want ReceiverAssociation", success.name)
 	}

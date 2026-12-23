@@ -16,7 +16,7 @@ func TestPublishedHTTPDescriptionKeepsReceiverPairingsContract(t *testing.T) {
 	}](t, "receiver_pairings_v2.json")
 	description := published(t)
 	operation := operationOf(t, description, fixture.operationContract)
-	success := successSchemaOf(t, description, operation)
+	success := successSchemaOf(t, description, operation, fixture.Success.Status)
 	if success.name != fixture.Success.Schema ||
 		!slices.Equal(requiredFields(t, success.schema), fixture.Success.Required) ||
 		!slices.Equal(propertyFields(t, success.schema), fixture.Success.Required) {

@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -181,7 +184,21 @@ func assertReceiverPairingsError(t *testing.T, e *environment, token string, wan
 	if status != wantStatus || header.Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("Receiver Pairings = %d %s %s, want %d problem", status, header.Get("Content-Type"), payload, wantStatus)
 	}
-	if problem := decodeProblem(t, payload); problem.Status != wantStatus || problem.Code != wantCode || problem.RequestID == "" {
+	problem := decodeProblem(t, payload)
+	if problem.Status != wantStatus || problem.Code != wantCode || problem.RequestID == "" {
 		t.Errorf("problem = %+v, want status %d, code %q and a request ID", problem, wantStatus, wantCode)
+	}
+	raw, err := os.ReadFile("../../fixtures/contract/http/receiver_pairings_v2.json")
+	if err != nil {
+		t.Fatalf("read Receiver Pairings fixture: %v", err)
+	}
+	var fixture struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("decode Receiver Pairings fixture: %v", err)
+	}
+	if codes := fixture.Errors[strconv.Itoa(status)]; !slices.Contains(codes, problem.Code) {
+		t.Errorf("HTTP %d problem code %q is missing from the fixture's accepted codes %v", status, problem.Code, codes)
 	}
 }
